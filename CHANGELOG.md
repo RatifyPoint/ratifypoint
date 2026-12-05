@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.0.4
+
+- Publish the Python package on PyPI for installation with pip and uv.
+- Include the public user guide and the full Apache 2.0 license in both
+  distributions. GitHub and PyPI receive the same verified release files.
+
 ## 3.0.3
 
 - Launch plugin MCP servers and start hooks through the absolute CLI path of the

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ratifypoint"
-version = "3.0.3"
+version = "3.0.4"
 description = "One knowledge base for a project and every AI coding agent that works on it."
 readme = "README.md"
 requires-python = ">=3.11"

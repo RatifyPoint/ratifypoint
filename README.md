@@ -2,29 +2,27 @@
 
 RatifyPoint gives Claude Code and Codex a shared memory for a Git project. Tell an agent a project rule or decision, review the record it proposes, and confirm it. In a fresh session, either agent can retrieve that decision. Your team can review and share the records through Git.
 
-**Current release: 3.0.3.** The installation and session workflow has been exercised on Linux with both native clients. macOS and native Windows have not been verified for this release. [Downloads and checksums](https://github.com/semenovsd/ratifypoint-releases/releases/latest)
+The installation and session workflow has been exercised on Linux with both native clients. [Downloads and checksums](https://github.com/semenovsd/ratifypoint/releases/latest)
 
 ## Install
 
 You need Git, Python 3.11 or newer, and a working installation of at least one supported client. You can use the same RatifyPoint installation for both clients. [Install uv](https://docs.astral.sh/uv/getting-started/installation/) · [Get Codex CLI](https://developers.openai.com/codex/cli/) · [Get Claude Code](https://code.claude.com/docs/en/quickstart)
 
-Run this in your terminal. uv installs the published wheel and its Python dependencies in a dedicated environment. The download is public and requires no GitHub account.
+Install the CLI in a persistent environment. The Codex and Claude Code plugins use the absolute path to this installation.
+
+With uv, the tool gets its own environment. If your shell cannot find `ratifypoint`, run `uv tool update-shell` and open a new terminal.
 
 ```sh
-uv tool install https://github.com/semenovsd/ratifypoint-releases/releases/download/v3.0.3/ratifypoint-3.0.3-py3-none-any.whl
+uv tool install ratifypoint
 ```
 
-If your shell cannot find `ratifypoint`, run `uv tool update-shell` and open a new terminal. If you prefer to download the files yourself, choose the wheel (`.whl`) under **Assets** and run the following command in the download directory. For checksum verification on Linux, download both package files and `SHA256SUMS` into the same directory and run `sha256sum -c SHA256SUMS`. The named `ratifypoint-3.0.3.tar.gz` asset contains the Python source distribution. [Version 3.0.3 files](https://github.com/semenovsd/ratifypoint-releases/releases/tag/v3.0.3)
+With pip, activate a persistent virtual environment and run:
 
 ```sh
-uv tool install ./ratifypoint-3.0.3-py3-none-any.whl
+python -m pip install ratifypoint
 ```
 
-With pip, activate a persistent virtual environment and install the same wheel. Keep the environment in place after connecting your clients. Their plugins store the absolute path to the installed CLI.
-
-```sh
-python -m pip install https://github.com/semenovsd/ratifypoint-releases/releases/download/v3.0.3/ratifypoint-3.0.3-py3-none-any.whl
-```
+You can also download the wheel and source archive from GitHub Releases. Each release includes a `SHA256SUMS` file. Download all three files and run `sha256sum -c SHA256SUMS` on Linux to verify them. [PyPI package](https://pypi.org/project/ratifypoint/) · [GitHub downloads](https://github.com/semenovsd/ratifypoint/releases/latest)
 
 ### Connect Codex CLI
 
@@ -77,7 +75,7 @@ Replacements and retirements require confirmation and preserve earlier versions.
 
 ## Update or uninstall
 
-To upgrade within the 3.x series, open the latest release, copy the new wheel URL, and run `uv tool install --force <new-wheel-URL>` with that URL. Run `ratifypoint install codex` or `ratifypoint install claude-code` again for each connected client, then start fresh sessions. In Codex, review any changed hooks in `/hooks`. Repeat the plugin installation if you move the uv tool environment. [Latest release](https://github.com/semenovsd/ratifypoint-releases/releases/latest)
+To upgrade a PyPI installation, run `uv tool upgrade ratifypoint` or `python -m pip install --upgrade ratifypoint` in the environment you used. If you installed the 3.0.3 wheel by URL with uv, run `uv tool install --force ratifypoint` once to switch to PyPI. Run `ratifypoint install codex` or `ratifypoint install claude-code` for each connected client and start fresh sessions. In Codex, review any changed hooks in `/hooks`.
 
 If you already have **1.x or 2.x records**, 3.x requires a record-format migration. Back up the full `.ratifypoint/` directory before upgrading. Every record version, including replaced and retired ones, needs its `see_also` field renamed to `related` where present and `format_version` set to `3`. Preserve all other values, including `knowledge_hash`. After migration, run `ratifypoint status` in the project and review any reported problems.
 
@@ -105,10 +103,10 @@ For a Codex setup that should allow only MCP dialogs, the following is a complet
 approval_policy = { granular = { sandbox_approval = false, rules = false, mcp_elicitations = true, request_permissions = false, skill_approval = false } }
 ```
 
-For help, include your operating system, client, release version, command and error message. Review any output for personal or project information before posting. [Report an installation or usage issue](https://github.com/semenovsd/ratifypoint-releases/issues)
+For help, include your operating system, client, release version, command and error message. Review any output for personal or project information before posting. [Report an installation or usage issue](https://github.com/semenovsd/ratifypoint/issues)
 
 ## Development
 
 The [command and MCP reference](https://github.com/semenovsd/ratifypoint/blob/main/docs/REFERENCE.md) describes the public interfaces. The [architecture guide](https://github.com/semenovsd/ratifypoint/blob/main/docs/ARCHITECTURE.md) explains the source layout and how to run the complete functional workflow. See the [changelog](https://github.com/semenovsd/ratifypoint/blob/main/CHANGELOG.md) for changes by version.
 
-Copyright 2026 RatifyPoint contributors. [Apache License 2.0](LICENSE)
+Copyright 2026 RatifyPoint contributors. [Apache License 2.0](https://github.com/semenovsd/ratifypoint/blob/main/LICENSE)

@@ -1,6 +1,6 @@
 {
   "name": "ratifypoint",
-  "version": "3.0.3",
+  "version": "3.0.4",
   "description": "One knowledge base for a project and every AI coding agent that works on it. Name reservation for RatifyPoint; the product ships as the Python distribution `ratifypoint`.",
   "license": "Apache-2.0",
   "author": "RatifyPoint",
