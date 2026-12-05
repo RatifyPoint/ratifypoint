@@ -1,0 +1,68 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ratifypoint"
+version = "3.0.3"
+description = "One knowledge base for a project and every AI coding agent that works on it."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+authors = [{name = "RatifyPoint"}]
+keywords = [
+  "ai-agents",
+  "codex",
+  "claude-code",
+  "context",
+  "knowledge",
+  "mcp",
+  "memory",
+  "rules",
+]
+dependencies = [
+  "filelock>=3.20,<4",
+  "mcp>=2.2,<3",
+  "pathspec>=1.1,<2",
+]
+classifiers = [
+  "Development Status :: 5 - Production/Stable",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+]
+
+[project.scripts]
+ratifypoint = "ratifypoint.cli:main"
+
+[project.urls]
+Repository = "https://github.com/semenovsd/ratifypoint"
+Documentation = "https://github.com/semenovsd/ratifypoint/blob/main/docs/REFERENCE.md"
+Changelog = "https://github.com/semenovsd/ratifypoint/blob/main/CHANGELOG.md"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[dependency-groups]
+dev = [
+  "check-wheel-contents>=0.6,<1",
+  "mypy>=1.18,<2",
+  "ruff>=0.12,<1",
+  "twine>=6,<7",
+]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+warn_unreachable = true
+
+[tool.ruff]
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "ANN"]

@@ -1,0 +1,157 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  static:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --locked --group dev
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run mypy src scripts
+      - run: uv run python -m compileall -q src scripts
+      - run: >-
+          uv run python scripts/reliability_run.py
+          --executable .venv/bin/ratifypoint
+          --workspace "${{ runner.temp }}/ratifypoint-reliability"
+      - run: git diff --check
+      - run: git diff --exit-code
+
+  package:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --locked --group dev
+      - name: Verify package versions
+        id: version
+        run: |
+          version=$(uv version --short)
+          test "$(uv run python -c 'import ratifypoint; print(ratifypoint.__version__)')" = "$version"
+          test "$(node -p 'require("./npm/package.json").version')" = "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - run: uv build
+      - run: uv run twine check --strict dist/*
+      - run: uv run check-wheel-contents dist/*.whl
+      - name: Record distribution checksums
+        run: cd dist && sha256sum *.whl *.tar.gz > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: distributions
+          path: dist/
+          if-no-files-found: error
+
+  installed:
+    needs: package
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: distributions
+          path: dist/
+      - name: Install and exercise the release wheel
+        run: |
+          (cd dist && sha256sum -c SHA256SUMS)
+          python -m venv "$RUNNER_TEMP/installed"
+          "$RUNNER_TEMP/installed/bin/python" -m pip install dist/*.whl
+          "$RUNNER_TEMP/installed/bin/python" scripts/functional_run.py
+
+  release:
+    if: >-
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/main' &&
+      startsWith(github.event.head_commit.message, 'Release RatifyPoint ')
+    needs: [static, package, installed]
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: distributions
+          path: dist/
+      - name: Publish the verified files on GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_MESSAGE: ${{ github.event.head_commit.message }}
+          VERSION: ${{ needs.package.outputs.version }}
+        run: |
+          test "$(printf '%s\n' "$RELEASE_MESSAGE" | head -n 1)" = "Release RatifyPoint $VERSION"
+          (cd dist && sha256sum -c SHA256SUMS)
+          gh release create "v$VERSION" dist/* --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "RatifyPoint $VERSION" --generate-notes --latest
+
+  publish-pypi:
+    if: vars.PYPI_PUBLISH == 'true'
+    needs: release
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: distributions
+          path: dist/
+      - name: Verify the files and retain the two PyPI distributions
+        run: |
+          cd dist
+          sha256sum -c SHA256SUMS
+          mv SHA256SUMS "$RUNNER_TEMP/"
+      - uses: pypa/gh-action-pypi-publish@release/v1
+
+  publish-npm:
+    # One-time owner setup: add an npm automation token as the NPM_TOKEN secret,
+    # then set the repository variable NPM_PUBLISH=true. The npm package reserves
+    # the "ratifypoint" name and points at the Python distribution.
+    if: >-
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/main' &&
+      startsWith(github.event.head_commit.message, 'Release RatifyPoint ') &&
+      vars.NPM_PUBLISH == 'true'
+    needs: [release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+      - name: Verify the npm placeholder version matches the release
+        working-directory: npm
+        run: test "$(node -p 'require("./package.json").version')" = "$(python3 -c 'import tomllib; print(tomllib.load(open("../pyproject.toml","rb"))["project"]["version"])')"
+      - name: Publish the name-reserving package
+        working-directory: npm
+        run: npm publish --access public --provenance
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

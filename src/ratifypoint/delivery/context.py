@@ -1,0 +1,322 @@
+"""The context an agent gets: the start context and the answer by paths."""
+
+from collections import Counter
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+
+from ..knowledge.conflicts import conflicts, open_questions
+from ..knowledge.integrity import edited
+from ..knowledge.lifecycle import Lifecycle
+from ..model.form import Record
+from ..model.scope import PROJECT, applies, scopes_text
+from .receipt import DeliveryReceipt, revision
+
+HEADINGS = (
+    ("RULES", ("rule",)),
+    ("RISKS", ("risk",)),
+    ("QUESTIONS", ("question",)),
+    ("ADR & DECISIONS", ("adr", "decision")),
+    ("RECOMMENDATIONS", ("recommendation",)),
+    ("PROCEDURES", ("procedure",)),
+    ("FACTS & PROFILES", ("fact", "profile")),
+)
+# Shown in full in the start context; the other kinds are an index of titles.
+FULL_IN_CORE = frozenset({"rule", "risk", "question"})
+NOUNS = {
+    "rule": "rule",
+    "risk": "risk",
+    "question": "question",
+    "adr": "ADR",
+    "decision": "decision",
+    "recommendation": "recommendation",
+    "procedure": "procedure",
+    "fact": "fact",
+    "profile": "profile",
+}
+KIND_ORDER = tuple(kind for _, kinds in HEADINGS for kind in kinds)
+# How the scope "project" is shown: the project root, never a word to guess.
+PROJECT_SCOPE = "./ (the whole project)"
+
+# The first line of the start context; `report` finds sessions that got it.
+START = "RatifyPoint context for the project"
+PRECEDENCE = (
+    'Deeper scope overrides broader. Full record: get_record(ids=["<id>"]). '
+    "When a user correction or a completed, user-approved change makes saved "
+    "knowledge outdated, read the affected records and propose edit_record "
+    "before finishing, subject to direct MCP confirmation. Clarify uncertain "
+    "changes or mere code/rule mismatches first."
+)
+NOT_SET_UP = "RatifyPoint is not set up here. If the user wants it, call init_project."
+NO_RECORDS = "No records yet."
+FOLDER_RECORDS = (
+    "Records for folders and files: {counts}. Before editing or creating files, "
+    "call get_project_context with all file paths for this step unless that "
+    "context is already available. Topic or entity lookup, including resource, "
+    "server, service, environment and database profiles: search_records."
+)
+# A folder's path gives what applies to the folder, never what lies inside it.
+NOT_INSIDE = (
+    "A folder gets only the records that apply to the folder itself, not those of "
+    "the files inside it: ask for the paths you will change. To find records about "
+    "a topic or a file anywhere in the project, use search_records with words, "
+    'such as "epg" or the folder path.'
+)
+EDITED = "DO NOT TRUST: this record was edited by hand outside RatifyPoint."
+
+
+@dataclass(frozen=True)
+class Context:
+    """What the answers are built from; the caller reads the files."""
+
+    records: Sequence[Record]
+    today: str
+    problems: list[str]
+    set_up: bool
+
+
+@dataclass(frozen=True)
+class Item:
+    """A record to show, with its marks."""
+
+    record: Record
+    marks: list[str]
+
+
+def start_context(ctx: Context) -> str:
+    """Records for the whole project and a count of the others."""
+    items = _items(ctx)
+    core = [item for item in items if PROJECT in item.record["scopes"]]
+    folders = [item for item in items if PROJECT not in item.record["scopes"]]
+    blocks = []
+    if not ctx.set_up:
+        blocks.append([NOT_SET_UP])
+    if ctx.set_up and not items:
+        blocks.append([NO_RECORDS])
+    if core:
+        blocks.append([f"Scope: {PROJECT_SCOPE}", *_core_lines(core)])
+    if folders:
+        blocks.append([FOLDER_RECORDS.format(counts=_counts(folders))])
+    blocks.append(_problems(ctx))
+    return _join([START, PRECEDENCE], blocks)
+
+
+def path_context(ctx: Context, paths: list[str]) -> str:
+    """Records that apply to the paths, from the paths up; the records for the
+    whole project are in the start context."""
+    found = [item for item in _items(ctx) if applies_to_paths(item.record, paths)]
+    receipt = DeliveryReceipt(
+        {item.record["id"]: revision(item.record) for item in found},
+        complete=not ctx.problems,
+    ).text()
+    listed = ", ".join(paths)
+    header = [
+        f"RatifyPoint records for {listed}",
+        "Project-wide records are in the start context; if it is missing, call "
+        f"get_project_context() without paths. {PRECEDENCE}",
+    ]
+    if not found:
+        empty = f"No records apply to {listed} beyond those for the whole project."
+        return _join(header, [[empty + _folder_note(paths)], _problems(ctx), [receipt]])
+    lines = []
+    for heading, kinds in HEADINGS:
+        members = _ordered([item for item in found if item.record["kind"] in kinds])
+        if members:
+            lines.append(heading)
+            lines += [scoped_line(item.record, item.marks) for item in members]
+    return _join(header, [lines, _problems(ctx), [receipt]])
+
+
+def folder_records(ctx: Context) -> str:
+    """Every record for folders and files, with where it applies: what the agent
+    gets by path, all at once, for a person to read."""
+    found = [item for item in _items(ctx) if PROJECT not in item.record["scopes"]]
+    if not found:
+        return ""
+    lines = ["RECORDS FOR FOLDERS AND FILES"]
+    for heading, kinds in HEADINGS:
+        members = _ordered([item for item in found if item.record["kind"] in kinds])
+        if members:
+            lines.append(heading)
+            lines += [scoped_line(item.record, item.marks) for item in members]
+    return "\n".join(lines) + "\n"
+
+
+def _folder_note(paths: list[str]) -> str:
+    """For an empty answer: why a requested folder got nothing although files
+    inside it may have records. A file needs no such note."""
+    if any(path.endswith("/") for path in paths):
+        return f" {NOT_INSIDE}"
+    return ""
+
+
+def applies_to_paths(record: Record, paths: list[str]) -> bool:
+    """The record applies to one of the paths and is not for the whole project,
+    whose records are in the start context."""
+    if PROJECT in record["scopes"]:
+        return False
+    exclusions = record.get("exclusions") or []
+    return any(applies(record["scopes"], exclusions, path) for path in paths)
+
+
+def scoped_line(record: Record, marks: list[str]) -> str:
+    """The record line and where it applies."""
+    where = scopes_text(record["scopes"], record.get("exclusions"))
+    return f"{record_line(record, marks)} Applies to: {where}"
+
+
+def _items(ctx: Context) -> list[Item]:
+    """Records to show: active, in effect, not answered questions; with their
+    marks."""
+    lifecycle = Lifecycle(ctx.records, ctx.today)
+    found = conflicts(lifecycle)
+    doubts = open_questions(lifecycle)
+    known = {record["id"] for record in ctx.records}
+    items = []
+    for record in lifecycle.delivered:
+        conflicting = found.get(record["id"], set())
+        questions = doubts.get(record["id"], [])
+        marks = _marks(record, conflicting, questions, lifecycle, known)
+        items.append(Item(record, marks))
+    return items
+
+
+def _marks(
+    record: Record,
+    conflicting: set[str],
+    questions: list[str],
+    lifecycle: Lifecycle,
+    known: set[str],
+) -> list[str]:
+    marks = [f"Conflicts with {other}." for other in sorted(conflicting)]
+    marks += open_question_marks(questions)
+    marks += record_marks(record, lifecycle)
+    for other in record.get("related") or []:
+        # A link to a missing record is not shown; the problem line says so.
+        if other in known and other not in questions:
+            marks.append(f"Related: {other}.")
+    return marks
+
+
+def record_marks(record: Record, lifecycle: Lifecycle) -> list[str]:
+    """Trust, lifecycle and date warnings retained by every record reader."""
+    marks = []
+    if edited(record):
+        marks.append(EDITED)
+    if record["state"] == "replaced":
+        starts = lifecycle.replacement_dates.get(record["id"])
+        if starts and starts > lifecycle.today:
+            marks.append(
+                f"Current until replacement takes effect on {starts}; "
+                f"next version: {record['replaced_by']}."
+            )
+        else:
+            marks.append(f"Replaced by {record['replaced_by']}.")
+    elif record["state"] == "outdated":
+        marks.append("Outdated.")
+    if record["id"] in lifecycle.closed:
+        marks.append("Closed.")
+    start = record.get("effective_from")
+    if start and start > lifecycle.today:
+        marks.append(f"Effective from {start}.")
+    until = record.get("effective_until")
+    if until and until < lifecycle.today:
+        marks.append(f"Expired on {until}: not delivered.")
+    return marks
+
+
+def open_question_marks(questions: list[str]) -> list[str]:
+    """An unresolved doubt about a record, shown wherever the record is."""
+    return [f"Open question: {question}." for question in questions]
+
+
+def _problems(ctx: Context) -> list[str]:
+    return [f"Tell the user: {problem}" for problem in ctx.problems]
+
+
+def _core_lines(items: list[Item]) -> list[str]:
+    full = [item for item in items if item.record["kind"] in FULL_IN_CORE]
+    indexed = [item for item in items if item.record["kind"] not in FULL_IN_CORE]
+    lines = []
+    for heading, kinds in HEADINGS:
+        members = _ordered([item for item in full if item.record["kind"] in kinds])
+        if members:
+            lines.append(heading)
+            lines += [scoped_line(item.record, item.marks) for item in members]
+    if indexed:
+        lines.append(
+            "INDEX (titles only; profile details and procedure steps: get_record; "
+            "topic or entity lookup: search_records)"
+        )
+        for heading, kinds in HEADINGS:
+            members = _ordered(
+                [item for item in indexed if item.record["kind"] in kinds]
+            )
+            if members:
+                lines.append(heading)
+                for item in members:
+                    record = item.record
+                    where = scopes_text(record["scopes"], record.get("exclusions"))
+                    lines.append(
+                        f"[{record['id']}] {record['title']}. Applies to: {where} "
+                        + " ".join(item.marks)
+                    )
+    return lines
+
+
+def _ordered(items: list[Item]) -> list[Item]:
+    """Marked records first, then newest first."""
+    items = sorted(items, key=lambda item: item.record["created_at"], reverse=True)
+    return sorted(items, key=lambda item: not item.marks)
+
+
+def record_line(record: Record, marks: list[str]) -> str:
+    """`[id]`, the essence and what the agent needs to act."""
+    kind = record["kind"]
+    parts = [f"[{record['id']}]"]
+    if kind == "procedure":
+        parts.append(_sentence(record["title"]))
+        parts.append(f"Run when: {_sentence(record['trigger'])}")
+        parts.append(f'Steps and conditions: get_record(ids=["{record["id"]}"]).')
+    elif kind == "profile":
+        parts.append(
+            f"{record['entity_type']} {record['entity_name']}. "
+            f'Parameters and restrictions: get_record(ids=["{record["id"]}"]).'
+        )
+    elif kind == "rule" and record["type"] == "forbidden":
+        # The statement names the forbidden action; the line must say it is one.
+        parts.append(f"Forbidden: {_sentence(record['statement'])}")
+    else:
+        parts.append(_sentence(record["statement"]))
+    if kind == "rule" and record.get("when"):
+        parts.append(f"When: {_sentence(record['when'])}")
+    if kind == "risk" and record.get("mitigation"):
+        parts.append(f"Mitigation: {_sentence(record['mitigation'])}")
+    if kind == "question":
+        parts.append(f"Until answered: {_sentence(record['until_answered'])}")
+    return " ".join(parts + marks)
+
+
+def _counts(items: list[Item]) -> str:
+    """`3 rules, 1 decision`, in the order of the headings."""
+    counts = Counter(item.record["kind"] for item in items)
+    return ", ".join(_count(kind, counts[kind]) for kind in KIND_ORDER if counts[kind])
+
+
+def _count(kind: str, count: int) -> str:
+    noun = NOUNS[kind]
+    if count != 1:
+        noun += "s"
+    return f"{count} {noun}"
+
+
+def _sentence(text: str) -> str:
+    text = text.strip()
+    if text.endswith((".", "!", "?")):
+        return text
+    return text + "."
+
+
+def _join(header: list[str], blocks: Iterable[list[str]]) -> str:
+    parts = ["\n".join(header)]
+    parts += ["\n".join(block) for block in blocks if block]
+    return "\n\n".join(parts) + "\n"

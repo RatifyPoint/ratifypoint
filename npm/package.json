@@ -1,0 +1,38 @@
+{
+  "name": "ratifypoint",
+  "version": "3.0.3",
+  "description": "One knowledge base for a project and every AI coding agent that works on it. Name reservation for RatifyPoint; the product ships as the Python distribution `ratifypoint`.",
+  "license": "Apache-2.0",
+  "author": "RatifyPoint",
+  "homepage": "https://github.com/semenovsd/ratifypoint#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/semenovsd/ratifypoint.git",
+    "directory": "npm"
+  },
+  "bugs": {
+    "url": "https://github.com/semenovsd/ratifypoint/issues"
+  },
+  "keywords": [
+    "ai-agents",
+    "codex",
+    "claude-code",
+    "context",
+    "governance",
+    "knowledge",
+    "mcp",
+    "rules-as-code"
+  ],
+  "main": "index.js",
+  "files": [
+    "index.js",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

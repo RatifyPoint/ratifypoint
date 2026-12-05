@@ -6,7 +6,7 @@ RatifyPoint gives Claude Code and Codex a shared memory for a Git project. Tell 
 
 ## Install
 
-You need Git, Python 3.11 or newer, uv, and a working installation of at least one supported client. You can use the same RatifyPoint installation for both clients. [Install uv](https://docs.astral.sh/uv/getting-started/installation/) · [Get Codex CLI](https://developers.openai.com/codex/cli/) · [Get Claude Code](https://code.claude.com/docs/en/quickstart)
+You need Git, Python 3.11 or newer, and a working installation of at least one supported client. You can use the same RatifyPoint installation for both clients. [Install uv](https://docs.astral.sh/uv/getting-started/installation/) · [Get Codex CLI](https://developers.openai.com/codex/cli/) · [Get Claude Code](https://code.claude.com/docs/en/quickstart)
 
 Run this in your terminal. uv installs the published wheel and its Python dependencies in a dedicated environment. The download is public and requires no GitHub account.
 
@@ -18,6 +18,12 @@ If your shell cannot find `ratifypoint`, run `uv tool update-shell` and open a n
 
 ```sh
 uv tool install ./ratifypoint-3.0.3-py3-none-any.whl
+```
+
+With pip, activate a persistent virtual environment and install the same wheel. Keep the environment in place after connecting your clients. Their plugins store the absolute path to the installed CLI.
+
+```sh
+python -m pip install https://github.com/semenovsd/ratifypoint-releases/releases/download/v3.0.3/ratifypoint-3.0.3-py3-none-any.whl
 ```
 
 ### Connect Codex CLI
@@ -100,5 +106,9 @@ approval_policy = { granular = { sandbox_approval = false, rules = false, mcp_el
 ```
 
 For help, include your operating system, client, release version, command and error message. Review any output for personal or project information before posting. [Report an installation or usage issue](https://github.com/semenovsd/ratifypoint-releases/issues)
+
+## Development
+
+The [command and MCP reference](https://github.com/semenovsd/ratifypoint/blob/main/docs/REFERENCE.md) describes the public interfaces. The [architecture guide](https://github.com/semenovsd/ratifypoint/blob/main/docs/ARCHITECTURE.md) explains the source layout and how to run the complete functional workflow. See the [changelog](https://github.com/semenovsd/ratifypoint/blob/main/CHANGELOG.md) for changes by version.
 
 Copyright 2026 RatifyPoint contributors. [Apache License 2.0](LICENSE)
