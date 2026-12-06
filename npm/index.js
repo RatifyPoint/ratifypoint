@@ -5,7 +5,7 @@
 // no runtime behavior.
 module.exports = Object.freeze({
   name: "ratifypoint",
-  description: "One knowledge base for a project and every AI coding agent that works on it.",
+  description: "User-confirmed project rules and decisions for Codex CLI and Claude Code.",
   tagline: "Agents propose. Humans confirm. Git remembers.",
   distribution: "https://pypi.org/project/ratifypoint/",
   install: "uv tool install ratifypoint",

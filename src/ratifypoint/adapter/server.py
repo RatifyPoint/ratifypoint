@@ -192,7 +192,7 @@ LABELS = {
     "approve": "Yes",
     "cancel": "Skip",
     "change": "Change",
-    "other": "Other (type it in the text field)",
+    "other": "Other",
     "replace": "Replace",
     "keep_existing": "Keep existing",
     "keep": "Keep",

@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ratifypoint"
-version = "3.0.4"
-description = "One knowledge base for a project and every AI coding agent that works on it."
+version = "2026.12.0"
+description = "User-confirmed project rules and decisions for Codex CLI and Claude Code."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
@@ -38,9 +38,9 @@ classifiers = [
 ratifypoint = "ratifypoint.cli:main"
 
 [project.urls]
-Repository = "https://github.com/semenovsd/ratifypoint"
-Documentation = "https://github.com/semenovsd/ratifypoint/blob/main/docs/REFERENCE.md"
-Changelog = "https://github.com/semenovsd/ratifypoint/blob/main/CHANGELOG.md"
+Repository = "https://github.com/RatifyPoint/ratifypoint"
+Documentation = "https://github.com/RatifyPoint/ratifypoint#quick-start"
+Changelog = "https://github.com/RatifyPoint/ratifypoint/blob/main/CHANGELOG.md"
 
 [tool.setuptools]
 package-dir = {"" = "src"}

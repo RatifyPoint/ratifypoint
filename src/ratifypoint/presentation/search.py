@@ -39,15 +39,35 @@ def search_text(
             key=lambda record: (record["created_at"], record["id"]), reverse=True
         )
     shown = found[:LIMIT]
+    exact = _exact_filename_matches(query.strip(), shown)
     doubts = open_questions(lifecycle)
     lines = []
     for record in shown:
         marks = record_marks(record, lifecycle)
         marks += open_question_marks(doubts.get(record["id"], []))
+        if record["id"] in exact:
+            marks.append(f"Exact match for `{query.strip()}`.")
         lines.append(scoped_line(record, marks))
     if len(found) > LIMIT:
         lines.append(f"{len(found) - LIMIT} more match. Narrow the query.")
     return "\n".join(lines) + "\n"
+
+
+def _exact_filename_matches(query: str, shown: list[Record]) -> set[str]:
+    """Mark literal basenames when other visible records match only query words."""
+    if len(shown) < 2 or not re.fullmatch(r"[\w+-]*(?:\.[\w+-]+)+", query):
+        return set()
+    # A path separator can precede the basename. A sentence-ending period can
+    # follow it, whereas another extension or a child path continues the name.
+    basename = re.compile(
+        r"(?<![\w.+-])" + re.escape(query) + r"(?![\w+/\\-]|\.[\w.+-])"
+    )
+    matches = {
+        record["id"]
+        for record in shown
+        if any(basename.search(text) for text in _strings(record))
+    }
+    return matches if len(matches) < len(shown) else set()
 
 
 def _words(text: str) -> list[str]:

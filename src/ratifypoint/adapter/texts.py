@@ -1,19 +1,22 @@
 """Server instructions and tool contracts."""
 
+from ..delivery.context import PATH_CONTEXT_GUIDANCE
+
 INSTRUCTIONS = (
     "RatifyPoint stores this project's user-confirmed rules, decisions, facts, "
     "procedures and entity profiles.\n"
-    "- Reuse context already available. If the start context is missing, call "
-    "get_project_context without paths. Before editing or creating files, call it "
-    "with their paths unless that context is already available.\n"
+    "- Reuse the start context delivered in this session. Call get_project_context "
+    "without paths only if the start context is missing or outdated. "
+    f"{PATH_CONTEXT_GUIDANCE}\n"
     "- Consult saved knowledge when the task needs project-specific requirements, "
     "earlier decisions, facts or procedures. Before connecting to, querying or "
     "changing a project resource, server, service, environment or database, "
     "consult its relevant profile, including for read-only work. Do this without "
     "waiting for the user to request a RatifyPoint lookup.\n"
-    "- If a relevant record is already listed, use get_record to read the details "
-    "the task needs. Otherwise, use search_records by topic, entity name or alias, "
-    "then read relevant results. Profile summaries omit parameters and restrictions; "
+    "- Reuse current record details across steps. For a listed record, use "
+    "get_record if the details you need are missing or outdated. To locate a "
+    "record, use search_records by topic, entity name or alias. "
+    "Profile summaries omit parameters and restrictions; "
     "procedure summaries omit steps. Apply scopes, dates and warnings.\n"
     "- Propose only lasting knowledge the user stated or asked to keep. Read "
     "get_record_form for its kind first. Use save_record for new knowledge and "
@@ -37,17 +40,19 @@ INSTRUCTIONS = (
 
 DESCRIPTIONS = {
     "get_project_context": (
-        "Use when the start context is missing or before editing or creating files. "
-        "Without paths, returns project-wide records and a count of scoped records. "
+        "Call without paths only for missing or outdated start context: project-wide "
+        "records and a count of scoped records. "
+        f"{PATH_CONTEXT_GUIDANCE} "
         "With paths, returns applicable scoped records, including parent scopes; "
         "project-wide records remain in the start context. A folder request does not "
-        "list its subtree. Read relevant indexed records with get_record; use "
+        "list its subtree. Use get_record for missing details of indexed records; use "
         "search_records to find knowledge by topic or entity."
     ),
     "get_record": (
-        "Use to read details of a listed or found record, including profile "
-        "parameters, operating restrictions and procedure steps, or before editing "
-        "existing knowledge. Returns full records by default; fields selects exact "
+        "Use for missing or outdated details of a listed or found record, including "
+        "profile parameters, operating restrictions and procedure steps. Before "
+        "editing a record, read its current version. Returns full records by "
+        "default; fields selects exact "
         "JSON values as structured content and matching JSON text. All reading "
         "modes retain trust, lifecycle and date warnings. Apply scopes, dates and "
         "warnings before using the knowledge."

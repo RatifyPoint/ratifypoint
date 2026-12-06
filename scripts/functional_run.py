@@ -163,8 +163,28 @@ async def lifecycle(executable: Path, project: Path, mode: str) -> None:
             )
             assert not (project / ".ratifypoint").exists()
             forms.accept(mode)
-            forms.accept("english")
+            forms.replies.append(
+                types.ElicitResult(action="accept", content={"answer": "english"})
+            )
             await call(client, "init_project", {}, f"set up here in {mode} mode")
+            assert set(forms.requests[-1].requested_schema["properties"]) == {"answer"}
+            settings = project / ".ratifypoint" / "settings.json"
+            assert json.loads(settings.read_text())["language"] == "English"
+
+            forms.accept(mode)
+            forms.accept("other")
+            forms.replies.append(types.ElicitResult(action="cancel"))
+            await call(client, "init_project", {}, "client cancelled", error=True)
+            assert json.loads(settings.read_text())["language"] == "English"
+
+            forms.accept(mode)
+            forms.accept("other")
+            forms.replies.append(
+                types.ElicitResult(action="accept", content={"text": "Русский"})
+            )
+            await call(client, "init_project", {}, "Write records in Русский")
+            assert set(forms.requests[-1].requested_schema["properties"]) == {"text"}
+            assert json.loads(settings.read_text())["language"] == "Русский"
             await call(
                 client,
                 "init_project",
