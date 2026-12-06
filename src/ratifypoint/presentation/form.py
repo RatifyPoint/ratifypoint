@@ -2,33 +2,31 @@
 
 import json
 
-from ..model.form import FORM, Field
+from ..model.form import FORM, HEAD, KIND_FIELDS, TAIL, Field
 
 # What each kind is for.
 KIND_MEANINGS = {
     "rule": "what is required or forbidden",
     "recommendation": "what is advisable; deviating needs a reason",
     "decision": "a decision that was made, not an architectural one (that is adr)",
-    "adr": "an architecture decision with its context, options and consequences",
+    "adr": "the statement is the architecture decision, with context, options "
+    "and consequences in the other fields",
     "fact": "what is true about the project",
     "risk": "what can go wrong and what to know in advance",
     "procedure": "how to do something, step by step",
-    "question": "what is not known yet and what to do until it is answered",
-    "profile": "one identifiable project entity with its parameters, access method "
-    "and operating restrictions: a person, resource, server, environment, service, "
-    "site or database connection",
+    "question": "the statement is the open question. Say what to do until "
+    "it is answered",
+    "profile": "one entity's current parameters, access method and "
+    "operating restrictions",
 }
 
 # What each top-level field means; nested fields are described with their parent.
 MEANINGS = {
     "title": "the knowledge itself in a few words, with its key value: indexes "
     "show only the title",
-    "statement": "one requirement or one piece of knowledge, one paragraph, saying "
-    "only what the user stated or confirmed; several requirements are several "
-    "records; for an ADR the decision, for a question the question",
-    "scopes": '"./" for the whole project, a folder ending with "/", a file, '
-    'or a .gitignore pattern such as "**/docs/"; no "!"; a folder applies to '
-    "everything inside it",
+    "statement": "one user-stated or confirmed point in one paragraph",
+    "scopes": "the narrowest applicable file, folder/ (including descendants) "
+    'or .gitignore pattern like "**/docs/". Use "./" for the whole project. No "!"',
     "exclusions": "paths or patterns where it does not apply",
     "areas": "topic labels for search; they do not change where it applies",
     "additions": "examples, explanations, code; shown only by get_record",
@@ -187,11 +185,26 @@ EXAMPLES: dict[str, dict[str, object]] = {
 
 
 def form_text(kinds: list[str], language: str | None) -> str:
-    """The fields of each kind, its rules and an example."""
-    blocks = []
+    """Explain how to divide knowledge, then show fields, rules and examples."""
+    kinds = list(dict.fromkeys(kinds))
+    guidance = "Separate independently reusable knowledge."
+    if {"profile", "procedure", "fact"}.intersection(kinds):
+        guidance += (
+            " Profiles hold current entity details. Keep steps with their safeguards. "
+            "When workflows share steps, save them once as a named procedure and "
+            "reference it from each workflow. For history, save each outcome "
+            "as a dated fact. Omit incidental progress unless requested."
+        )
+    blocks = [guidance]
+    fields_by_kind = FORM
+    if len(kinds) > 1:
+        common = ["Fields for all requested kinds"]
+        common.extend(_field_line(field) for field in HEAD + TAIL)
+        blocks.append("\n".join(common))
+        fields_by_kind = KIND_FIELDS
     for kind in kinds:
         lines = [f"kind: {kind} — {KIND_MEANINGS[kind]}."]
-        lines += [_field_line(field) for field in FORM[kind]]
+        lines.extend(_field_line(field) for field in fields_by_kind[kind])
         if kind in KIND_RULES:
             lines.append(KIND_RULES[kind])
         lines.append("Example: " + json.dumps(EXAMPLES[kind], ensure_ascii=False))

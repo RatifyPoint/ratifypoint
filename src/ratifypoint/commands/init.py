@@ -13,7 +13,7 @@ MODE_DETAILS = (
     "Shared: in the repository. Records go to Git with your commits."
 )
 LANGUAGE_QUESTION = "In which language should this project's records be written?"
-LANGUAGE_DETAILS = "English, or choose Other and enter the language."
+LANGUAGE_DETAILS = "Choose Other to enter a language in the next step."
 
 
 class Initializer:
@@ -26,21 +26,25 @@ class Initializer:
         mode = self.session.ask(
             Window(HEAD, MODES, question=MODE_QUESTION, details=MODE_DETAILS)
         )
-        language = self.session.ask(
+        language_choice = self.session.ask(
             Window(
                 HEAD,
                 ("english", "other"),
                 question=LANGUAGE_QUESTION,
                 details=LANGUAGE_DETAILS,
-                field="Language",
             )
         )
-        chosen_language = "English" if language.option == "english" else language.text
-        if not chosen_language.strip():
-            raise CommandError(
-                "Set up RatifyPoint: no language supplied; nothing saved.\n"
-            )
-        with self.session.writing(language):
+        if language_choice.option == "english":
+            chosen_language = "English"
+        else:
+            chosen_language = self.session.ask(
+                Window(HEAD, (), question=LANGUAGE_QUESTION, field="Language")
+            ).text
+            if not chosen_language.strip():
+                raise CommandError(
+                    "Set up RatifyPoint: no language supplied; nothing saved.\n"
+                )
+        with self.session.writing(language_choice):
             project = self.session.project
             set_mode(project, mode.option)
             self.session.project = replace(project, mode=mode.option)

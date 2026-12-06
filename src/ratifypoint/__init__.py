@@ -1,3 +1,3 @@
 """RatifyPoint — one knowledge base for a project and every AI coding agent."""
 
-__version__ = "3.0.4"
+__version__ = "2026.12.0"

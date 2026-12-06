@@ -85,28 +85,45 @@ share this dated view; future knowledge retains its marker. The start context re
 the whole project and counts the others; the answer by paths renders the records
 that `model.applies` to a path, with their scopes.
 
-## 4. Tests and checks
+## Development and verification
 
-Behavior is verified only by the complete functional run in
-`scripts/functional_run.py`: real CLI processes, MCP stdio, generated input, Git,
-files, hooks, server restart and readback. It covers local and shared storage,
-confirmation failures, every edit action, typed profiles, field selection, related
-review, scheduled replacements and question closure.
-An optional installed 1.x executable exercises creation and migration of legacy
-profiles. Native confirmation windows in Codex and Claude Code require a separate
-run in those clients; generated MCP responses do not verify their UI. Isolated
-tests, mocks and stubs are not used.
+From a repository checkout, install the locked development environment and run the static checks.
 
-```bash
+```sh
 uv sync --locked --group dev
 uv run ruff check .
 uv run ruff format --check .
 uv run mypy src scripts
 uv run python -m compileall -q src scripts
-uv run python scripts/functional_run.py
+git diff --check
+```
+
+### Exercise the installed application
+
+The reliability workflow first runs the full functional lifecycle in real Git projects. It exercises local and shared storage, MCP confirmation, edits and history, both start hooks, server restart and readback. It then exercises branch changes, concurrent writers, damaged records and interrupted writes. Give it a new workspace path. It keeps the generated projects and a results file there.
+
+```sh
+uv run python scripts/reliability_run.py --executable .venv/bin/ratifypoint --workspace /tmp/ratifypoint-reliability-new
+```
+
+To run just the complete functional lifecycle against a separately installed wheel, invoke `scripts/functional_run.py --executable /path/to/ratifypoint` with the development environment’s Python. CI builds the wheel once and exercises that wheel on Python 3.11 through 3.14.
+
+### Verify native clients
+
+With both clients installed, authenticated and connected, the following workflow uses their configured accounts to edit files in a generated project and verifies delivery using their actual session logs. It can consume subscription usage. Supply a new workspace path for each run.
+
+```sh
+uv run python scripts/client_functional_run.py --executable .venv/bin/ratifypoint --workspace /tmp/ratifypoint-clients-new
+```
+
+To verify what a person sees, follow the [quick start](../README.md#quick-start) in a disposable Git repository. In each native client, inspect the full proposal, choose **Skip**, then ask again and choose **Yes**. Retrieve the saved rule in a fresh session and compare its ID with `ratifypoint show`.
+
+### Build the release files
+
+```sh
 uv build
-uv run twine check dist/*
+uv run twine check --strict dist/*
 uv run check-wheel-contents dist/*.whl
 ```
 
-CI builds the wheel and source distribution once per run. It installs the wheel in a clean environment on Python 3.11 through 3.14 and runs the complete functional workflow against each installation. The GitHub release and PyPI use the same distribution files.
+The release workflow uses the same wheel and source archive for GitHub and PyPI.

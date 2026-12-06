@@ -48,10 +48,14 @@ PRECEDENCE = (
 )
 NOT_SET_UP = "RatifyPoint is not set up here. If the user wants it, call init_project."
 NO_RECORDS = "No records yet."
+PATH_CONTEXT_GUIDANCE = (
+    "Reuse current context for the same file across steps. Before editing or "
+    "creating files, call get_project_context with only the paths whose context "
+    "is missing or outdated."
+)
 FOLDER_RECORDS = (
-    "Records for folders and files: {counts}. Before editing or creating files, "
-    "call get_project_context with all file paths for this step unless that "
-    "context is already available. Topic or entity lookup, including resource, "
+    "Records for folders and files: {counts}. "
+    f"{PATH_CONTEXT_GUIDANCE} Topic or entity lookup, including resource, "
     "server, service, environment and database profiles: search_records."
 )
 # A folder's path gives what applies to the folder, never what lies inside it.

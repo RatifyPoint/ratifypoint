@@ -30,10 +30,6 @@ Except for open profile JSON values, every other text field holds up to 1,000 ch
 checked. `./` is stored as `project`; any other path starting with `./`, and `.`,
 is an error.
 
-Records saved by RatifyPoint 1.1.0 and earlier may have a `source` field (where the
-record came from, with quotes and file fingerprints). It is kept as it is and no
-longer read; a new version of such a record has none.
-
 ### 1.2. Fields of each kind
 
 | Kind | Required | Optional |
@@ -49,7 +45,7 @@ longer read; a new version of such a record has none.
 | `profile` | `entity_type` in lower case (`person`, `server`, `environment`, `service`, `site` or your own), `entity_name`, `properties` (a non-empty JSON object; the agent chooses keys and nesting) | — |
 
 `get_record_form` returns the same form for the agent, with a short example and the
-language to write in.
+language to write in. When several kinds are requested, common fields appear once. The form explains how to split knowledge into independently reusable records.
 
 ### Profile values and field selection
 
@@ -111,9 +107,7 @@ The result has `records: [{id, fields: {"/requested/path": <JSON value>}, warnin
 `problems`, in both MCP structured content and JSON text. Numbers, false, zero
 and null are retained. Array indexes start at 0; keys escape `~` as `~0` and `/`
 as `~1`. A missing path is an error. Do not combine fields with details/history;
-omit fields to read the usual full record. Legacy name/value lists remain
-readable, including numeric JSON Pointer indexes. A replacement uses the new
-object format; old versions and their knowledge fingerprints are preserved.
+omit fields to read the usual full record.
 `warnings` is a list of strings about trust, lifecycle and effective dates,
 present even when those fields were not requested; an empty list means no such
 warnings. Full records and history retain these warnings too.
@@ -122,7 +116,7 @@ warnings. Full records and history retain these warnings too.
 
 Set by RatifyPoint: `id`, `author` (`user.name` and `user.email` from Git),
 `producer` (the client's name), `confirmation` (`elicitation` — the user answered
-a direct MCP window; legacy records may contain `agent`), `created_at`, `state`, `replaced_by`,
+a direct MCP window), `created_at`, `state`, `replaced_by`,
 `replaces`, `answered_by`, `marks`, `state_changed` (who, when, how),
 `knowledge_hash` (the fingerprint of the knowledge) and `format_version`.
 
@@ -183,18 +177,6 @@ does not choose; the user does in a cleanup (`not_conflict` removes the mark).
 **Modes.** Shared: `.ratifypoint/` is in Git; every worktree has its own records
 from its branch. Local: the line `/.ratifypoint/` in `.git/info/exclude` hides it
 from Git, and records of all worktrees live in the main worktree.
-
-RatifyPoint 1.1.0 and earlier also kept personal records in
-`.ratifypoint/personal/` and `~/.ratifypoint/personal/`; they are no longer read.
-
-**Upgrading to 3.x.** Back up `.ratifypoint/records/`, rename `see_also` to
-`related` in every record (including replaced and outdated records), and set
-`format_version` to 3. Keep all other values, including `knowledge_hash`, unchanged.
-The link field and format version are excluded from the knowledge fingerprint;
-a rename must not approve an existing manual edit. Use the separately prepared
-migration script with its preview and backup modes. Version 3 refuses old-schema
-records with a migration warning rather than silently dropping their links.
-Update the package and plugins together and start fresh client sessions.
 
 **Editing by hand** is allowed. A changed knowledge field makes the record
 `DO NOT TRUST` until the user confirms it (`edit_record confirm`); `areas`,
@@ -257,16 +239,17 @@ Search reads record text, tags, scope paths and string property values, includin
 nested strings. It matches whole normalized words, not word fragments or meaning;
 JSON keys and non-string values are not searched. Empty queries browse newest
 first. A search result is a summary, so use `get_record` for the details needed
-by the task. This ranking and its 50-result limit do not limit scope delivery.
+by the task. If a filename search returns a mix of exact and word-only matches,
+summaries mark the case-sensitive exact filename matches. This ranking and its 50-result limit do not limit scope delivery.
 
-The four reading tools and `clean_memory` only read. `save_record`,
-`edit_record` and `init_project` never destroy data, and repeating a call with
-the same arguments changes nothing more.
+The four reading tools and `clean_memory` retrieve project knowledge. Setup,
+saving and editing require the user to approve the proposed operation. Calling
+`init_project` again lets the user choose new project settings.
 
 The server's instructions tell the agent to reuse available context and call
-`get_project_context` without paths when the start context is missing. Before
-editing or creating files, request context for their paths unless it is already
-available.
+`get_project_context` without paths when the start context is missing or outdated. Reuse current file
+context and record details across steps. Before editing or creating files,
+request only paths whose context is missing or outdated.
 
 Consult saved knowledge when the task needs project-specific requirements,
 earlier decisions, facts or procedures. Before connecting to, querying or changing
@@ -294,8 +277,9 @@ record files, and must not retry a declined request unless the user asks. Report
 what the tool actually saved or changed. Recording knowledge does not authorize
 operations on the infrastructure it describes.
 
-The format and its rationale are documented in
-[Instruction and description format](design/decisions/03-tools-and-clients.md#instruction-and-description-format).
+The client receives the project-wide instructions when it connects. Each tool
+description explains when to call it, and its input schema describes the arguments.
+Use `get_record_form` for the fields and examples specific to a record kind.
 
 ### 3.1. Confirmation
 
@@ -326,8 +310,7 @@ Duplicates return `Already recorded` or direct the agent to `edit_record`.
 A duplicate requiring an update points to `get_record(ids=["<id>"])` before
 proposing the edit; for a profile, it also reminds the agent to send the complete
 properties object while preserving unchanged properties.
-A successful call returns `Saved as <id>` and the saved contents. Lists and the
-old `save_records` name are rejected. Skip returns a non-save result; Change
+A successful call returns `Saved as <id>` and the saved contents. Send one record per call. Skip leaves the proposal unsaved. Change
 returns the requested correction for a revised proposal. A declined confirmation
 must not be retried unless the user asks.
 
@@ -370,7 +353,8 @@ not be retried unless the user asks.
 ### 3.4. `init_project`
 
 Call without arguments. The user selects storage mode and record language in
-MCP forms. No settings are written before both valid answers arrive. Running it
+MCP forms. Choosing English completes setup. Choosing Other opens a separate
+text field for the language name. Settings are saved once both choices are complete. Running it
 again changes the settings; refusal or failure leaves them unchanged.
 
 ### 3.5. `clean_memory`
@@ -404,7 +388,7 @@ scope delivery or propagate invalidation through the graph. Confirming the
 referring record records a snapshot under `marks.related_review`; subsequent
 confirmation of either record alone does not trigger another review. Adding a
 link acknowledges only that new link, preserving any outstanding reviews.
-Migrated records have no baseline and need one initial review of their links.
+A link without a baseline needs one initial review.
 
 Records that stopped being active during the run are left out of later portions.
 Empty passes are named in the next portion; `Cleanup complete` counts the items
@@ -441,8 +425,8 @@ along with `Replaced by …`, `Outdated.`, `Closed.` and expiry where applicable
 **Start context:** the records with the scope `./`, under `Scope: ./ (the whole
 project)` — rules, risks and open questions in full, an index `[id] title` of the
 other kinds. Both forms retain scope exclusions and warnings. One line counts
-the records for folders and files and names `get_project_context` for all file
-paths in the current change, unless that context is already available, and
+the records for folders and files and names `get_project_context` for file
+paths whose context is missing or outdated, and
 `search_records` for topics or entities, including resource, server, service,
 environment and database profiles. The index heading reads:
 
@@ -558,43 +542,4 @@ Verified coverage: 2 of 3 (67%).
 
 ## 7. Functional verification
 
-From a repository checkout:
-
-```bash
-uv sync --locked --group dev
-uv run ruff check .
-uv run ruff format --check .
-uv run mypy src scripts
-uv run python -m compileall -q src scripts
-uv run python scripts/functional_run.py
-git diff --check
-```
-
-The functional run creates real Git projects and starts the actual CLI server
-as a separate process. The official MCP client supplies generated records and
-form answers over stdio. Local and shared lifecycles cover setup, saving,
-refusal, editing, history, structured field selection, restart and both client
-hooks. Missing or invalid confirmation must leave the record files unchanged.
-No RatifyPoint component is replaced and no isolated tests are run.
-
-`--executable /path/to/ratifypoint` verifies an installed package.
-`--legacy-executable /path/to/1.x/ratifypoint` additionally creates an old profile
-through that real server and verifies migration with retained history.
-`--workspace /path/to/empty/folder` keeps the generated projects for inspection.
-
-Native client display is a separate acceptance step: start a fresh Codex or
-Claude Code session, propose a generated record, inspect the complete form,
-and choose Skip and then Yes on separate requests. Check the saved record after
-a client restart. The SDK run does not establish how a client renders its UI.
-
-To also verify native client consumption, file edits and revision-aware reports
-with installed, authenticated Codex and Claude Code:
-
-```bash
-uv run python scripts/client_functional_run.py --executable .venv/bin/ratifypoint --workspace /tmp/ratifypoint-clients-new
-```
-
-This creates a fresh generated project through MCP, runs actual clients and reads
-their real session logs. It uses the clients' configured accounts and may consume
-subscription usage. It does not fabricate client logs. Keep the workspace to
-inspect the before/after reports and client output.
+The [development guide](ARCHITECTURE.md#development-and-verification) covers the full runtime workflows, native-client checks and release packaging.
