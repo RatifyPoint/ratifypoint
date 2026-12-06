@@ -1,6 +1,6 @@
 # Public releases
 
-## 2026.12.0 (unreleased)
+## 2026.12.0 · December 6, 2026
 
 - Selecting English during setup completes the language step. Choosing Other opens a text field for the language name.
 - The agent reuses current file context and record details across steps and requests them again when they are missing or outdated.
