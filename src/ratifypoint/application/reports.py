@@ -7,15 +7,21 @@ import re
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Literal
 
-from .commands import Session
-from .delivery.context import START, applies_to_paths
-from .delivery.receipt import DeliveryReceipt, revision
-from .knowledge import Lifecycle
-from .model.form import Record
-from .storage import NotInRepositoryError
+from ..delivery.context import START, applies_to_paths
+from ..delivery.receipt import DeliveryReceipt, revision
+from ..knowledge import Lifecycle
+from ..logging import LogCollector
+from ..model.form import Record
+from ..request import CommandError
+from ..request.context import RequestContext
+from ..request.parameters import ReportParams
+from ..storage import Project
+from ..storage.project import DEFAULT
+from ..storage.workspace import Workspace
+from .records import read_workspace
 
 CLAUDE_EDITS = {
     "Edit": "file_path",
@@ -23,14 +29,14 @@ CLAUDE_EDITS = {
     "MultiEdit": "file_path",
     "NotebookEdit": "notebook_path",
 }
-TOOL = "get_project_context"
+CONTEXT_TOOLS = ("get_context", "get_project_context")
 CLIENTS = ("Claude Code", "Codex")
 CLAUDE_LINES = ('"tool_use"', '"tool_result"')
 CODEX_LINES = ('"session_meta"', '"item_completed"')
 NOTE = (
     "Counted: sessions that got the start context of RatifyPoint 1.1 or later; "
     "successful edits through the clients' file tools; successful "
-    "get_project_context responses with delivery receipts. Compared with current "
+    "get_context responses with delivery receipts. Compared with current "
     "active, unanswered, unexpired scoped records created before each edit. "
     "This is not a reconstruction of historical rules or proof of compliance. "
     "Shell writes and project-wide context are not assessed. Times are UTC."
@@ -58,38 +64,35 @@ class FirstEdit:
     unverified: list[str]
 
 
-def report(start: Path, home: Path, since: str) -> tuple[str, int]:
-    """Read client logs; compare delivered versions with today's scoped records.
-    Exit 1 when the repository or complete, readable evidence is unavailable."""
-    try:
-        session = Session(start, home, None, lambda window: None)
-    except NotInRepositoryError:
-        return "Not in a Git repository: RatifyPoint has no project here.\n", 1
-    records, problems = session.records()
+class ReportUnavailable(CommandError):
+    """Evidence is incomplete. The terminal displays this as a report failure."""
+
+
+def report(ctx: RequestContext[ReportParams], log: LogCollector) -> str:
+    """Compare client delivery receipts with current scoped versions."""
+    since = ctx.params.since
+    records, problems = read_workspace(ctx.workspace, log)
     if problems:
-        return (
+        raise ReportUnavailable(
             "Report unavailable: project records are incomplete.\n"
             + "\n".join(problems)
-            + "\n",
-            1,
+            + "\n"
         )
     records = Lifecycle(records, date.today().isoformat()).delivered
     sessions: dict[str, int] = {client: 0 for client in CLIENTS}
     edits: list[FirstEdit] = []
     try:
-        for client, events in _sessions(session, home, since):
+        for client, events in _sessions(ctx.project.root, ctx.home, since.isoformat()):
             sessions[client] += 1
-            edits += _first_edits(client, events, records, date.fromisoformat(since))
+            edits += _first_edits(client, events, records, since, ctx.workspace)
     except ValueError as error:
-        return f"Report unavailable: {error}.\n", 1
-    return _text(since, sessions, edits), 0
+        raise ReportUnavailable(f"Report unavailable: {error}.\n") from error
+    log.bind(sessions=sum(sessions.values()), first_edits=len(edits))
+    return _text(since.isoformat(), sessions, edits)
 
 
-def _sessions(
-    session: Session, home: Path, since: str
-) -> Iterator[tuple[str, list[Event]]]:
+def _sessions(root: Path, home: Path, since: str) -> Iterator[tuple[str, list[Event]]]:
     """Sessions in this project that received start context, including subagents."""
-    root = session.project.root
     folder = home / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(root))
     claude = sorted(folder.glob("*.jsonl")) + sorted(folder.glob("*/subagents/*.jsonl"))
     for log in claude:
@@ -98,7 +101,7 @@ def _sessions(
         messages, started = _read(log, CLAUDE_LINES)
         if started:
             try:
-                yield "Claude Code", _claude_events(messages, session)
+                yield "Claude Code", _claude_events(messages, root)
             except ValueError as error:
                 raise ValueError(f"{log}: {error}") from error
     for log in sorted((home / ".codex" / "sessions").glob("*/*/*/rollout-*.jsonl")):
@@ -107,12 +110,12 @@ def _sessions(
         messages, started = _read(log, CODEX_LINES)
         if started and _in_project(messages, root):
             try:
-                yield "Codex", _codex_events(messages, session)
+                yield "Codex", _codex_events(messages, root)
             except ValueError as error:
                 raise ValueError(f"{log}: {error}") from error
 
 
-def _claude_events(messages: list[dict[str, Any]], session: Session) -> list[Event]:
+def _claude_events(messages: list[dict[str, Any]], root: Path) -> list[Event]:
     """Interpret Claude's untyped log boundary and pair calls with their results."""
     events: list[Event] = []
     pending: dict[str, Event] = {}
@@ -130,10 +133,12 @@ def _claude_events(messages: list[dict[str, Any]], session: Session) -> list[Eve
                 name = block["name"]
                 arguments = block["input"]
                 if name in CLAUDE_EDITS:
-                    paths = _project_paths(session, [arguments.get(CLAUDE_EDITS[name])])
+                    paths = _project_paths(root, [arguments.get(CLAUDE_EDITS[name])])
                     pending[block["id"]] = Event(time, paths, "edit")
-                elif name.endswith(TOOL) and arguments.get("paths"):
-                    paths = _project_paths(session, arguments["paths"])
+                elif name.endswith(CONTEXT_TOOLS) and arguments.get("paths"):
+                    paths = _project_paths(
+                        root, arguments["paths"], arguments.get("cwd")
+                    )
                     pending[block["id"]] = Event(time, paths, "context")
                 continue
             if block.get("type") != "tool_result":
@@ -155,7 +160,7 @@ def _in_project(messages: list[dict[str, Any]], root: Path) -> bool:
     return False
 
 
-def _codex_events(messages: list[dict[str, Any]], session: Session) -> list[Event]:
+def _codex_events(messages: list[dict[str, Any]], root: Path) -> list[Event]:
     """Interpret Codex's untyped log boundary; failed calls give no evidence."""
     events: list[Event] = []
     for message in messages:
@@ -167,10 +172,10 @@ def _codex_events(messages: list[dict[str, Any]], session: Session) -> list[Even
         if item["type"] == "FileChange":
             if item.get("status") == "failed":
                 continue
-            changed = _project_paths(session, list(item["changes"]))
+            changed = _project_paths(root, list(item["changes"]))
             events.append(Event(time, changed, "edit"))
             continue
-        if item["type"] != "McpToolCall" or item.get("tool") != TOOL:
+        if item["type"] != "McpToolCall" or item.get("tool") not in CONTEXT_TOOLS:
             continue
         if item.get("status") != "completed":
             continue
@@ -183,7 +188,7 @@ def _codex_events(messages: list[dict[str, Any]], session: Session) -> list[Even
             continue
         requested = (item.get("arguments") or {}).get("paths")
         if requested:
-            paths = _project_paths(session, requested)
+            paths = _project_paths(root, requested, item["arguments"].get("cwd"))
             receipt = DeliveryReceipt.read(_content_text(response.get("content")))
             events.append(Event(time, paths, "context", receipt))
     return events
@@ -205,9 +210,14 @@ def _content_text(content: object) -> str:
 
 
 def _first_edits(
-    client: str, events: list[Event], records: list[Record], since: date
+    client: str,
+    events: list[Event],
+    records: list[Record],
+    since: date,
+    workspace: Workspace,
 ) -> list[FirstEdit]:
     """Legacy responses and in-place version differences leave coverage unknown."""
+    scope_keys = workspace.project.scope_keys
     versions = {record["id"]: revision(record) for record in records}
     given: dict[str, set[str]] = {}
     unverified_paths: set[str] = set()
@@ -227,11 +237,15 @@ def _first_edits(
             seen.add(path)
             if event.time.date() < since:
                 continue
+            personal = workspace.personal_scope.includes(
+                (workspace.project.root / path).resolve()
+            )
             needed = [
                 record
                 for record in records
                 if _time(record["created_at"]) <= event.time
-                and applies_to_paths(record, [path])
+                and (personal or record["id"].partition("~")[0] != DEFAULT)
+                and applies_to_paths(record, [path], scope_keys)
             ]
             if not needed:
                 continue
@@ -242,7 +256,7 @@ def _first_edits(
                 if versions[identity] in given.get(identity, set()):
                     continue
                 if identity in given or any(
-                    applies_to_paths(record, [requested])
+                    applies_to_paths(record, [requested], scope_keys)
                     for requested in unverified_paths
                 ):
                     unverified.append(identity)
@@ -285,13 +299,17 @@ def _text(since: str, sessions: dict[str, int], edits: list[FirstEdit]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _project_paths(session: Session, paths: Sequence[object]) -> list[str]:
+def _project_paths(
+    root: Path, paths: Sequence[object], cwd: object = None
+) -> list[str]:
     """Normalize project paths; outside paths are irrelevant to this report."""
     found = []
     for path in paths:
         if not isinstance(path, str) or not path:
             continue
-        normal = session.normal_path(path)
+        if isinstance(cwd, str) and Path(cwd).is_absolute():
+            path = str(Project.discover(Path(cwd)).root / path)
+        normal = _normal_path(root, path)
         if normal:
             found.append(normal)
     return found
@@ -331,3 +349,22 @@ def _read(log: Path, kinds: tuple[str, ...]) -> tuple[list[dict[str, Any]], bool
         if isinstance(message, dict):
             messages.append(message)
     return messages, True
+
+
+def _normal_path(root: Path, path: str) -> str | None:
+    """A path from the project root, a folder ending with "/", "" for the root;
+    None when it is outside the project."""
+    if PurePosixPath(path).is_absolute() or PureWindowsPath(path).is_absolute():
+        absolute = Path(path)
+        if not absolute.is_relative_to(root):
+            return None
+        path = absolute.relative_to(root).as_posix()
+    parts = PurePosixPath(path).parts
+    if ".." in parts:
+        return None
+    if not parts:
+        return ""
+    normal = "/".join(parts)
+    if (root / normal).is_dir() or path.endswith("/"):
+        normal += "/"
+    return normal

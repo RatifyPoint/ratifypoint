@@ -2,10 +2,7 @@
 
 import hashlib
 import json
-import os
-import tempfile
 from collections.abc import Sequence
-from dataclasses import asdict
 from pathlib import Path
 
 from ..model.form import (
@@ -18,7 +15,7 @@ from ..model.form import (
     stored_errors,
 )
 from ..model.json import JSONValue, json_value
-from .project import Project
+from .project import Store, directory_lock, write_json
 
 CONFLICT_MARKERS = ("<<<<<<< ", "=======", ">>>>>>> ")
 
@@ -31,7 +28,7 @@ def write_record(folder: Path, record: Record) -> None:
     """Write `<folder>/<kind>/<id>.json`, replacing the file in one step:
     id, form fields, legacy fields it has, then service fields; empty values as
     null."""
-    _write_json(folder / record["kind"] / f"{record['id']}.json", _stored(record))
+    write_json(folder / record["kind"] / f"{record['id']}.json", _stored(record))
 
 
 def _stored(record: Record) -> dict[str, object]:
@@ -49,45 +46,46 @@ def _stored(record: Record) -> dict[str, object]:
     return data
 
 
-def write_records(project: Project, records: Sequence[Record]) -> None:
+def write_records(store: Store, records: Sequence[Record]) -> None:
     """Publish an approved batch under the session lock, resumable after a crash."""
-    journal = project.write_journal
+    journal = store.write_journal
     if journal.exists():
         raise RecoveryError(
             f"Cannot start another record write: recover {journal} first."
         )
     changes = []
     for record in records:
-        path = project.records / record["kind"] / f"{record['id']}.json"
+        path = store.records / record["kind"] / f"{record['id']}.json"
         changes.append({"before": _file_hash(path), "after": _stored(record)})
-    _write_json(
+    write_json(
         journal,
         {
-            "base": str(project.base),
-            "checkout": asdict(project.checkout())
-            if project.mode == "shared"
-            else None,
+            "base": str(store.directory),
+            "checkout": store.checkout(),
             "records": changes,
         },
     )
-    recover_records(project)
+    recover_records(store)
 
 
-def recover_records(project: Project) -> None:
+def recover_records(store: Store) -> None:
     """Finish an interrupted approved batch under the session lock.
 
     A changed checkout or an external file edit blocks recovery rather than
     overwriting the new state. The journal remains available for explicit repair.
     """
-    journal = project.write_journal
+    journal = store.write_journal
     if not journal.exists():
         return
-    pending, problem = _read_json(project, journal)
+    pending, problem = _read_json(journal)
     if problem:
         raise RecoveryError(f"Cannot recover approved record write: {problem}")
     assert pending is not None
-    checkout = asdict(project.checkout()) if project.mode == "shared" else None
-    if pending.get("base") != str(project.base) or pending.get("checkout") != checkout:
+    checkout = store.checkout()
+    if (
+        pending.get("base") != str(store.directory)
+        or pending.get("checkout") != checkout
+    ):
         raise RecoveryError(
             f"Cannot recover {journal}: the storage location, branch or commit "
             "changed. Return to the original checkout before reading or writing."
@@ -111,11 +109,15 @@ def recover_records(project: Project) -> None:
         if errors or not isinstance(identity, str) or kind not in FORM:
             raise RecoveryError(f"Cannot recover {journal}: invalid record: {errors}.")
         assert isinstance(kind, str)
-        if identity in (".", "..") or "/" in identity or "\\" in identity:
+        if (
+            not identity.startswith(store.name + "~")
+            or "/" in identity
+            or "\\" in identity
+        ):
             raise RecoveryError(
                 f"Cannot recover {journal}: invalid record id {identity!r}."
             )
-        path = project.records / kind / f"{identity}.json"
+        path = store.records / kind / f"{identity}.json"
         before = change.get("before")
         if before is not None and not isinstance(before, str):
             raise RecoveryError(f"Cannot recover {journal}: invalid prior file hash.")
@@ -123,14 +125,14 @@ def recover_records(project: Project) -> None:
         if current_hash == before:
             writes.append((path, record))
             continue
-        current, error = _read_json(project, path) if path.exists() else (None, None)
+        current, error = _read_json(path) if path.exists() else (None, None)
         if error or current != record:
             raise RecoveryError(
                 f"Cannot recover {journal}: {path} changed outside the approved "
                 "write. Restore its original or approved contents before recovery."
             )
     for path, record in writes:
-        _write_json(path, record)
+        write_json(path, record)
     journal.unlink()
 
 
@@ -138,57 +140,46 @@ def _file_hash(path: Path) -> str | None:
     return hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None
 
 
-def read_records(project: Project, folder: Path) -> tuple[list[Record], list[str]]:
+def read_records(store: Store) -> tuple[list[Record], list[str]]:
     """All readable records of a folder, and a line for each damaged file."""
     records: list[Record] = []
     problems = []
-    for path in sorted(folder.glob("*/*.json")):
-        data, problem = _read_json(project, path)
+    for path in sorted(store.records.glob("*/*.json")):
+        data, problem = _read_json(path)
         if problem:
             problems.append(problem)
             continue
         assert data is not None
         if "see_also" in data:
             problems.append(
-                f"{project.shown(path)} uses the old see_also field. "
+                f"{path} uses the old see_also field. "
                 "Migrate this project's record files to related "
                 "before using RatifyPoint 3."
             )
             continue
         violations = stored_errors(data)
-        if data.get("id") != path.stem or data.get("kind") != path.parent.name:
+        if (
+            data.get("id") != path.stem
+            or data.get("kind") != path.parent.name
+            or not path.stem.startswith(store.name + "~")
+        ):
             violations.append("Record id or kind does not match its file path.")
         if violations:
-            problems.append(f"{project.shown(path)} is invalid: {' '.join(violations)}")
+            problems.append(f"{path} is invalid: {' '.join(violations)}")
             continue
         records.append(data)
     return records, problems
 
 
-def read_language(project: Project) -> tuple[str | None, list[str]]:
-    """The records language; none while settings are missing or damaged."""
-    if not project.settings.exists():
-        return None, []
-    data, problem = _read_json(project, project.settings)
-    if problem:
-        return None, [problem]
-    assert data is not None
-    language = data.get("language")
-    if not isinstance(language, str) or not language.strip():
-        return None, [
-            f"{project.shown(project.settings)}: language must be non-empty text."
-        ]
-    return language, []
+def snapshot(store: Store) -> tuple[list[Record], list[str]]:
+    """Read a coherent store after completing any interrupted write."""
+    with directory_lock(store.directory):
+        recover_records(store)
+        return read_records(store)
 
 
-def write_language(project: Project, language: str) -> None:
-    _write_json(project.settings, {"language": language})
-
-
-def _read_json(
-    project: Project, path: Path
-) -> tuple[dict[str, JSONValue] | None, str | None]:
-    shown = project.shown(path)
+def _read_json(path: Path) -> tuple[dict[str, JSONValue] | None, str | None]:
+    shown = str(path)
     try:
         text = path.read_text(encoding="utf-8")
     except UnicodeDecodeError as error:
@@ -205,8 +196,6 @@ def _read_json(
         data = json_value(json.loads(text), shown)
     except json.JSONDecodeError as error:
         fix = "correct the file"
-        if project.in_git(path):
-            fix = "correct the file or restore it from Git"
         return None, f"{shown} is not valid JSON (line {error.lineno}). Fix: {fix}."
     except ValueError as error:
         return None, str(error)
@@ -216,13 +205,3 @@ def _read_json(
             f"{shown} must contain a JSON object. Fix: restore or correct the file.",
         )
     return data, None
-
-
-def _write_json(path: Path, data: object) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(
-        "w", encoding="utf-8", dir=path.parent, suffix=".tmp", delete=False
-    ) as file:
-        json.dump(data, file, ensure_ascii=False, indent=2)
-        file.write("\n")
-    os.replace(file.name, path)

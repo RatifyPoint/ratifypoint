@@ -5,7 +5,6 @@ import json
 from ..delivery import record_marks
 from ..knowledge import Lifecycle
 from ..model.form import FORM, Record
-from ..model.scope import PATH_FIELDS, shown_scope
 
 DETAILS = (
     "author",
@@ -37,8 +36,6 @@ def record_text(
         if field.name == "related":
             known = [other for other in value if other in by_id]
             value = [f"{other} {by_id[other]['title']}" for other in known]
-        if field.name in PATH_FIELDS:
-            value = [shown_scope(path) for path in value]
         lines.append(f"{field.name}: {_value(value)}")
     if details:
         for name in DETAILS:

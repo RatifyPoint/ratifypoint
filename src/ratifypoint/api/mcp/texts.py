@@ -1,11 +1,11 @@
 """Server instructions and tool contracts."""
 
-from ..delivery.context import PATH_CONTEXT_GUIDANCE
+from ...delivery.context import PATH_CONTEXT_GUIDANCE
 
 INSTRUCTIONS = (
     "RatifyPoint stores this project's user-confirmed rules, decisions, facts, "
     "procedures and entity profiles.\n"
-    "- Reuse the start context delivered in this session. Call get_project_context "
+    "- Reuse the start context delivered in this session. Call get_context "
     "without paths only if the start context is missing or outdated. "
     f"{PATH_CONTEXT_GUIDANCE}\n"
     "- Consult saved knowledge when the task needs project-specific requirements, "
@@ -18,8 +18,16 @@ INSTRUCTIONS = (
     "record, use search_records by topic, entity name or alias. "
     "Profile summaries omit parameters and restrictions; "
     "procedure summaries omit steps. Apply scopes, dates and warnings.\n"
-    "- Propose only lasting knowledge the user stated or asked to keep. Read "
-    "get_record_form for its kind first. Use save_record for new knowledge and "
+    "- IDs start with store~. On save pass store when the user intends a particular "
+    "destination; otherwise use default (personal). Existing records belong to their "
+    "origin. For ambiguous edits show the candidate IDs and ask. Scopes: ./ means all "
+    "consumers of this store, . means only the current project, ./Project/path "
+    "targets a named project in the family, and plain file paths "
+    "are relative to the current project. Search can find background decisions outside "
+    "the current file scope. Supply cwd when working in another project.\n"
+    "- Propose only lasting knowledge the user stated or asked to keep. Use "
+    "get_record_form when the form for its kind and store is missing. "
+    "Use save_record for new knowledge and "
     "edit_record to correct or extend existing knowledge. Before creating a "
     "profile, look for the same entity; before editing, read the current record. "
     "A supplied properties object replaces the whole object: preserve unchanged "
@@ -39,7 +47,7 @@ INSTRUCTIONS = (
 )
 
 DESCRIPTIONS = {
-    "get_project_context": (
+    "get_context": (
         "Call without paths only for missing or outdated start context: project-wide "
         "records and a count of scoped records. "
         f"{PATH_CONTEXT_GUIDANCE} "
@@ -69,13 +77,13 @@ DESCRIPTIONS = {
     "get_record_form": (
         "Use before preparing a new record or changing record fields when its "
         "form is not already available. Returns required and optional fields, "
-        "allowed values, limits, examples and the project's record language. "
+        "allowed values, limits, examples and the selected store's record language. "
         "Use the form to prepare one save_record or edit_record proposal; it does "
         "not read existing records."
     ),
     "save_record": (
-        "Use for new lasting knowledge the user stated or asked to keep. Read its "
-        "form first; before creating a profile, look for the same entity and update "
+        "Use for new lasting knowledge the user stated or asked to keep. Use its "
+        "form; before creating a profile, look for the same entity and update "
         "an existing profile instead. Proposes one record and saves only after "
         "direct MCP confirmation of its complete contents. Returns the saved id "
         "and contents, a duplicate notice, a skip result or requested corrections. "
@@ -94,20 +102,5 @@ DESCRIPTIONS = {
         "returned result and use the new id after replacement. No batches or "
         "agent-supplied approval. Do not retry a declined confirmation unless "
         "the user asks."
-    ),
-    "init_project": (
-        "Use when the user wants to initialize RatifyPoint or change its knowledge "
-        "storage mode or record language. Call without arguments. RatifyPoint asks "
-        "both questions through MCP and writes settings after valid answers. "
-        "Returns the selected mode and language. This configures knowledge storage, "
-        "not the infrastructure described by profiles."
-    ),
-    "clean_memory": (
-        "Use when the user requests knowledge cleanup. Returns the next portion "
-        "of records to review for doubts, duplicates, contradictions and open "
-        "questions; it does not change records. Follow the returned steps and "
-        "propose changes separately with edit_record or save_record. After reviewing "
-        "a portion and resolving any proposals, call again until Cleanup complete, "
-        "then report what was checked and changed."
     ),
 }

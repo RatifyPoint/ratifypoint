@@ -8,7 +8,7 @@ from ..knowledge.conflicts import conflicts, open_questions
 from ..knowledge.integrity import edited
 from ..knowledge.lifecycle import Lifecycle
 from ..model.form import Record
-from ..model.scope import PROJECT, applies, scopes_text
+from ..model.scope import STORE_WIDE, applies, scopes_text
 from .receipt import DeliveryReceipt, revision
 
 HEADINGS = (
@@ -46,11 +46,10 @@ PRECEDENCE = (
     "before finishing, subject to direct MCP confirmation. Clarify uncertain "
     "changes or mere code/rule mismatches first."
 )
-NOT_SET_UP = "RatifyPoint is not set up here. If the user wants it, call init_project."
 NO_RECORDS = "No records yet."
 PATH_CONTEXT_GUIDANCE = (
     "Reuse current context for the same file across steps. Before editing or "
-    "creating files, call get_project_context with only the paths whose context "
+    "creating files, call get_context with only the paths whose context "
     "is missing or outdated."
 )
 FOLDER_RECORDS = (
@@ -75,7 +74,9 @@ class Context:
     records: Sequence[Record]
     today: str
     problems: list[str]
-    set_up: bool
+    scope_keys: tuple[str, ...]
+    stores: tuple[str, ...]
+    index_stores: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -86,63 +87,87 @@ class Item:
     marks: list[str]
 
 
-def start_context(ctx: Context) -> str:
-    """Records for the whole project and a count of the others."""
+@dataclass(frozen=True)
+class ContextResponse:
+    """Delivery text with per-store counts for start calls and no counts for paths."""
+
+    text: str
+    counts: dict[str, int]
+
+
+def start_delivery(ctx: Context) -> ContextResponse:
+    """Render and count the same selection, including title-only entries."""
     items = _items(ctx)
-    core = [item for item in items if PROJECT in item.record["scopes"]]
-    folders = [item for item in items if PROJECT not in item.record["scopes"]]
+    core = []
+    counts = dict.fromkeys(ctx.stores, 0)
+    folders = []
+    indexed_elsewhere = []
+    for item in items:
+        record = item.record
+        if whole_project(record, ctx.scope_keys):
+            owner = record["id"].partition("~")[0]
+            if record["kind"] in FULL_IN_CORE or owner in ctx.index_stores:
+                core.append(item)
+                counts[owner] += 1
+            else:
+                indexed_elsewhere.append(item)
+        elif scoped_in_project(record, ctx.scope_keys):
+            folders.append(item)
     blocks = []
-    if not ctx.set_up:
-        blocks.append([NOT_SET_UP])
-    if ctx.set_up and not items:
+    if not core and not folders and not indexed_elsewhere:
         blocks.append([NO_RECORDS])
+    if indexed_elsewhere:
+        blocks.append(
+            [
+                "Search shared knowledge with search_records: "
+                f"{_counts(indexed_elsewhere)}."
+            ]
+        )
     if core:
         blocks.append([f"Scope: {PROJECT_SCOPE}", *_core_lines(core)])
     if folders:
         blocks.append([FOLDER_RECORDS.format(counts=_counts(folders))])
     blocks.append(_problems(ctx))
-    return _join([START, PRECEDENCE], blocks)
+    return ContextResponse(
+        _join(
+            [START, "Stores: " + (", ".join(ctx.stores) or "none"), PRECEDENCE], blocks
+        ),
+        counts,
+    )
 
 
-def path_context(ctx: Context, paths: list[str]) -> str:
+def start_context(ctx: Context) -> str:
+    return start_delivery(ctx).text
+
+
+def path_context(ctx: Context, paths: list[str]) -> tuple[str, DeliveryReceipt]:
     """Records that apply to the paths, from the paths up; the records for the
     whole project are in the start context."""
-    found = [item for item in _items(ctx) if applies_to_paths(item.record, paths)]
+    found = [
+        item
+        for item in _items(ctx)
+        if applies_to_paths(item.record, paths, ctx.scope_keys)
+    ]
     receipt = DeliveryReceipt(
         {item.record["id"]: revision(item.record) for item in found},
         complete=not ctx.problems,
-    ).text()
+    )
     listed = ", ".join(paths)
     header = [
         f"RatifyPoint records for {listed}",
         "Project-wide records are in the start context; if it is missing, call "
-        f"get_project_context() without paths. {PRECEDENCE}",
+        f"get_context() without paths. {PRECEDENCE}",
     ]
     if not found:
         empty = f"No records apply to {listed} beyond those for the whole project."
-        return _join(header, [[empty + _folder_note(paths)], _problems(ctx), [receipt]])
+        return _join(header, [[empty + _folder_note(paths)], _problems(ctx)]), receipt
     lines = []
     for heading, kinds in HEADINGS:
         members = _ordered([item for item in found if item.record["kind"] in kinds])
         if members:
             lines.append(heading)
             lines += [scoped_line(item.record, item.marks) for item in members]
-    return _join(header, [lines, _problems(ctx), [receipt]])
-
-
-def folder_records(ctx: Context) -> str:
-    """Every record for folders and files, with where it applies: what the agent
-    gets by path, all at once, for a person to read."""
-    found = [item for item in _items(ctx) if PROJECT not in item.record["scopes"]]
-    if not found:
-        return ""
-    lines = ["RECORDS FOR FOLDERS AND FILES"]
-    for heading, kinds in HEADINGS:
-        members = _ordered([item for item in found if item.record["kind"] in kinds])
-        if members:
-            lines.append(heading)
-            lines += [scoped_line(item.record, item.marks) for item in members]
-    return "\n".join(lines) + "\n"
+    return _join(header, [lines, _problems(ctx)]), receipt
 
 
 def _folder_note(paths: list[str]) -> str:
@@ -153,13 +178,36 @@ def _folder_note(paths: list[str]) -> str:
     return ""
 
 
-def applies_to_paths(record: Record, paths: list[str]) -> bool:
-    """The record applies to one of the paths and is not for the whole project,
-    whose records are in the start context."""
-    if PROJECT in record["scopes"]:
+def whole_project(record: Record, scope_keys: tuple[str, ...]) -> bool:
+    """Only unconditional project-wide knowledge belongs in the start context."""
+    return not record.get("exclusions") and (
+        STORE_WIDE in record["scopes"]
+        or any(f"./{key}/" in record["scopes"] for key in scope_keys)
+    )
+
+
+def scoped_in_project(record: Record, scope_keys: tuple[str, ...]) -> bool:
+    return not whole_project(record, scope_keys) and any(
+        scope == STORE_WIDE
+        or scope.startswith(tuple(f"./{key}/" for key in scope_keys))
+        for scope in record["scopes"]
+    )
+
+
+def applies_to_paths(
+    record: Record, paths: list[str], scope_keys: tuple[str, ...]
+) -> bool:
+    if whole_project(record, scope_keys):
         return False
-    exclusions = record.get("exclusions") or []
-    return any(applies(record["scopes"], exclusions, path) for path in paths)
+    for path in paths:
+        candidates = [f"{key}/{path}" for key in scope_keys]
+        if any(
+            applies(record["scopes"], [], target) for target in candidates
+        ) and not any(
+            applies(record.get("exclusions") or [], [], target) for target in candidates
+        ):
+            return True
+    return False
 
 
 def scoped_line(record: Record, marks: list[str]) -> str:

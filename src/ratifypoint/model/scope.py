@@ -2,9 +2,7 @@
 
 from pathspec import GitIgnoreSpec
 
-PROJECT = "project"
-# How the whole project is written and shown; it is stored as PROJECT.
-WHOLE_PROJECT = "./"
+STORE_WIDE = "./"
 PATH_FIELDS = ("scopes", "exclusions")
 
 
@@ -14,11 +12,11 @@ def applies(scopes: list[str], exclusions: list[str], path: str) -> bool:
 
 
 def _matches(entries: list[str], path: str) -> bool:
-    if PROJECT in entries:
+    if STORE_WIDE in entries:
         return True
     # A plain path is from the project root; without the leading "/" .gitignore
     # would match "app/" at any depth. Patterns keep .gitignore rules.
-    lines = [entry if is_pattern(entry) else "/" + entry for entry in entries]
+    lines = ["/" + entry.removeprefix("./") for entry in entries]
     return GitIgnoreSpec.from_lines(lines).match_file(path)
 
 
@@ -27,25 +25,42 @@ def is_pattern(entry: str) -> bool:
     return any(char in entry for char in "*?[")
 
 
-def shown_scope(scope: str) -> str:
-    if scope == PROJECT:
-        return WHOLE_PROJECT
-    return scope
-
-
 def scopes_text(scopes: list[str], exclusions: list[str] | None) -> str:
     """Where a record applies, as the user and the agent read it."""
-    text = ", ".join(shown_scope(scope) for scope in scopes)
+    text = ", ".join(scopes)
     if exclusions:
         text += f"; not in {', '.join(exclusions)}"
     return text
 
 
-def with_stored_paths(fields: dict[str, object]) -> dict[str, object]:
-    """Fields from the agent with the scope "./" stored as PROJECT; a value that
-    is not a list stays for the form check to name."""
-    scopes = fields.get("scopes")
-    if not isinstance(scopes, list):
-        return dict(fields)
-    stored = [PROJECT if scope == WHOLE_PROJECT else scope for scope in scopes]
-    return {**fields, "scopes": stored}
+def with_stored_paths(
+    fields: dict[str, object], project_key: str, family: str | None
+) -> dict[str, object]:
+    """Qualify agent-supplied paths while preserving invalid inputs for validation."""
+    stored = dict(fields)
+    for field in PATH_FIELDS:
+        entries = fields.get(field)
+        if isinstance(entries, list):
+            stored[field] = [
+                _qualified(entry, project_key, family) for entry in entries
+            ]
+    return stored
+
+
+def _qualified(entry: object, project_key: str, family: str | None) -> object:
+    if not isinstance(entry, str) or not entry:
+        return entry
+    if entry == STORE_WIDE:
+        return STORE_WIDE
+    if entry.startswith("./"):
+        path = entry[2:]
+        if family and not path.startswith(family + "/"):
+            path = family + "/" + path
+        return "./" + path
+    if entry.startswith(("/", "!", "\\")) or ":" in entry:
+        return entry
+    if entry == ".":
+        return f"./{project_key}/"
+    if is_pattern(entry) and "/" not in entry.rstrip("/"):
+        entry = "**/" + entry
+    return f"./{project_key}/{entry}"

@@ -8,6 +8,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..storage import UserSettings
 from .plugin import EXECUTABLE, MARKETPLACE, NAME, plugin_files
 
 PLUGIN_ID = f"{NAME}@{MARKETPLACE}"
@@ -47,7 +48,7 @@ class InstallError(Exception):
 
 
 def folder_of(client: str, home: Path) -> Path:
-    return home / ".ratifypoint" / "integrations" / client
+    return UserSettings.for_home(home).data / "integrations" / client
 
 
 def install(client: str, home: Path) -> str:
@@ -61,6 +62,7 @@ def install(client: str, home: Path) -> str:
             f"Cannot install RatifyPoint for {known.title}: "
             f"CLI is missing or not executable: {EXECUTABLE}"
         )
+    UserSettings.for_home(home).install()
     plugin_contents = plugin_files(client)
     folder = folder_of(client, home)
     updated = folder.exists()

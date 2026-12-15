@@ -1,149 +1,209 @@
-"""The project: its Git folders, storage mode and where records are kept."""
+"""Filesystem projects and portable store descriptors."""
 
+import hashlib
+import json
+import os
+import re
+import shutil
 import subprocess
+import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
+from filelock import FileLock
+
+from ..model.json import JSONValue, json_value
+
 FOLDER = ".ratifypoint"
-LOCAL_LINE = "/.ratifypoint/"
+SETTINGS = "settings.json"
+DEFAULT = "default"
+NAME = r"[\w-][\w.-]*"
+PROJECT_NAME = rf"{NAME}(?:/{NAME})?"
+SELECTOR = rf"(?:{PROJECT_NAME}|{NAME}/\*|\*)"
 
 
-class NotInRepositoryError(Exception):
-    """The folder is not inside a Git repository."""
+class SettingsError(ValueError):
+    """An invalid descriptor or conflicting registration needs attention."""
+
+
+def read_settings(path: Path) -> dict[str, JSONValue]:
+    try:
+        document = json_value(json.loads(path.read_text(encoding="utf-8")), str(path))
+    except (OSError, ValueError) as error:
+        raise SettingsError(f"Cannot read settings {path}: {error}") from error
+    if not isinstance(document, dict):
+        raise SettingsError(f"Expected a JSON object in {path}")
+    return document
+
+
+def write_json(path: Path, document: object) -> None:
+    """Publish one complete JSON document in its destination directory."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(
+        "w", encoding="utf-8", dir=path.parent, suffix=".tmp", delete=False
+    ) as file:
+        temporary = Path(file.name)
+        try:
+            json.dump(document, file, ensure_ascii=False, indent=2)
+            file.write("\n")
+            file.close()
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+@contextmanager
+def directory_lock(directory: Path) -> Iterator[None]:
+    """Serialize record and manifest operations in this directory."""
+    if os.name == "posix":
+        import fcntl
+
+        descriptor = os.open(directory, os.O_RDONLY)
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
+            yield
+        finally:
+            os.close(descriptor)
+    else:
+        with FileLock(directory / ".write.lock"):
+            yield
 
 
 @dataclass(frozen=True)
-class Checkout:
-    """The branch and committed revision a confirmation was opened against."""
+class Store:
+    """One named record collection with an optional set of project selectors."""
 
-    branch: str
-    commit: str
+    name: str
+    directory: Path
+    applies_to: tuple[str, ...]
+    language: str
+
+    @classmethod
+    def read(cls, directory: Path) -> "Store":
+        return cls.from_descriptor(directory, read_settings(directory / SETTINGS))
+
+    @classmethod
+    def from_descriptor(
+        cls, directory: Path, descriptor: dict[str, JSONValue]
+    ) -> "Store":
+        name = descriptor.get("store")
+        selectors = descriptor.get("applies_to", [])
+        language = descriptor.get("language", "English")
+        if not isinstance(name, str) or not re.fullmatch(NAME, name):
+            raise SettingsError(f"{directory}: invalid store name {name!r}")
+        if not isinstance(selectors, list) or not all(
+            isinstance(entry, str) and re.fullmatch(SELECTOR, entry)
+            for entry in selectors
+        ):
+            raise SettingsError(f"{directory}: invalid applies_to {selectors!r}")
+        if not isinstance(language, str) or not language.strip():
+            raise SettingsError(f"{directory}: invalid record language {language!r}")
+        return cls(name, directory, tuple(str(entry) for entry in selectors), language)
+
+    @property
+    def records(self) -> Path:
+        return self.directory / "records"
+
+    @property
+    def write_journal(self) -> Path:
+        return self.directory / ".pending-write.json"
+
+    def scope_family(self, project: str | None) -> str | None:
+        """Find the family for short project names in this store."""
+        families = {selector.partition("/")[0] for selector in self.applies_to}
+        if len(families) == 1 and all("/" in selector for selector in self.applies_to):
+            return next(iter(families))
+        if self.applies_to:
+            return None
+        return project.partition("/")[0] if project and "/" in project else None
+
+    def matches(self, project: str | None) -> bool:
+        return "*" in self.applies_to or (
+            project is not None
+            and any(
+                selector == project
+                or (selector.endswith("/*") and project.startswith(selector[:-1]))
+                for selector in self.applies_to
+            )
+        )
+
+    def checkout(self) -> list[str]:
+        """Also bind approvals to the Git revision when this is a checkout."""
+        identity = [
+            str(self.directory),
+            str(self.directory.stat().st_ino),
+            hashlib.sha256((self.directory / SETTINGS).read_bytes()).hexdigest(),
+        ]
+        if not shutil.which("git"):
+            return identity
+        repository = subprocess.run(
+            ["git", "-C", str(self.directory), "rev-parse", "--is-inside-work-tree"],
+            capture_output=True,
+        )
+        if repository.returncode:
+            return identity
+        for args in (
+            ("symbolic-ref", "-q", "HEAD"),
+            ("rev-parse", "--verify", "-q", "HEAD"),
+        ):
+            done = subprocess.run(
+                ["git", "-C", str(self.directory), *args],
+                capture_output=True,
+                text=True,
+            )
+            if done.returncode not in (0, 1):
+                done.check_returncode()
+            identity.append(done.stdout.strip())
+        return identity
 
 
 @dataclass(frozen=True)
 class Project:
-    """root — the current worktree; main — the main worktree, which holds
-    everything excluded from Git for all worktrees."""
+    """The nearest marked directory, or the client's working directory."""
 
     root: Path
-    main: Path
-    exclude: Path
-    git_directory: Path
-    home: Path
-    mode: str
+    name: str | None
+    local_key: str
+    embedded: Store | None
 
-    @property
-    def base(self) -> Path:
-        """Where records and settings live: Git-tracked ones in this worktree,
-        local-mode ones in the main worktree."""
-        if self.mode == "local":
-            return self.main
-        return self.root
-
-    @property
-    def records(self) -> Path:
-        return self.base / FOLDER / "records"
-
-    @property
-    def settings(self) -> Path:
-        return self.base / FOLDER / "settings.json"
-
-    @property
-    def set_up(self) -> bool:
-        """A project is set up once it has settings."""
-        return self.settings.exists()
-
-    @property
-    def lock_file(self) -> Path:
-        return self.exclude.with_name("ratifypoint.lock")
-
-    @property
-    def write_journal(self) -> Path:
-        directory = (
-            self.exclude.parent.parent if self.mode == "local" else self.git_directory
-        )
-        return directory / "ratifypoint-write.json"
-
-    def checkout(self) -> Checkout:
-        references = []
-        for arguments in (
-            ("symbolic-ref", "-q", "HEAD"),
-            ("rev-parse", "--verify", "-q", "HEAD"),
-        ):
-            completed = subprocess.run(
-                ["git", "-C", str(self.root), *arguments],
-                capture_output=True,
-                text=True,
+    @classmethod
+    def discover(cls, start: Path) -> "Project":
+        start = start.resolve()
+        for root in (start, *start.parents):
+            directory = root / FOLDER
+            if not (directory / SETTINGS).is_file():
+                continue
+            settings = read_settings(directory / SETTINGS)
+            name = settings.get("project")
+            if not isinstance(name, str) or not re.fullmatch(PROJECT_NAME, name):
+                raise SettingsError(f"{directory}: expected a portable project name")
+            embedded = (
+                Store.from_descriptor(directory, settings)
+                if "store" in settings
+                else None
             )
-            # Detached and unborn HEAD are valid working states.
-            if completed.returncode not in (0, 1):
-                completed.check_returncode()
-            references.append(completed.stdout.strip())
-        return Checkout(*references)
+            return cls(root, name, cls.folder_key(root), embedded)
+        return cls(start, None, cls.folder_key(start), None)
 
-    def in_git(self, path: Path) -> bool:
-        """True for files Git keeps: shared-mode records and settings."""
-        return self.mode == "shared" and path.is_relative_to(self.root / FOLDER)
+    @staticmethod
+    def folder_key(root: Path) -> str:
+        return "@local/" + hashlib.sha256(os.fsencode(root)).hexdigest()
 
-    def shown(self, path: Path) -> str:
-        """The path as the user knows it: from the project root, or from ~."""
-        if path.is_relative_to(self.root):
-            return path.relative_to(self.root).as_posix()
-        if path.is_relative_to(self.home):
-            return "~/" + path.relative_to(self.home).as_posix()
-        return path.as_posix()
+    @property
+    def key(self) -> str:
+        return self.name or self.local_key
 
+    @property
+    def scope_keys(self) -> tuple[str, ...]:
+        """Earlier personal scopes in this folder survive declaring its project name."""
+        return (self.name, self.local_key) if self.name else (self.local_key,)
 
-def open_project(start: Path, home: Path) -> Project:
-    """The project of the Git repository that contains `start`."""
-    try:
-        found = _git(
-            start,
-            "rev-parse",
-            "--path-format=absolute",
-            "--show-toplevel",
-            "--git-common-dir",
-            "--absolute-git-dir",
-        )
-    except subprocess.CalledProcessError as error:
-        raise NotInRepositoryError(str(start)) from error
-    root_line, common_line, git_line = found.splitlines()
-    root = Path(root_line)
-    common = Path(common_line)
-    # The first worktree listed is the main one.
-    first = _git(start, "worktree", "list", "--porcelain").splitlines()[0]
-    main = Path(first.removeprefix("worktree "))
-    exclude = common / "info" / "exclude"
-    mode = "shared"
-    if LOCAL_LINE in _lines(exclude):
-        mode = "local"
-    return Project(
-        root=root,
-        main=main,
-        exclude=exclude,
-        git_directory=Path(git_line),
-        home=home,
-        mode=mode,
-    )
-
-
-def set_mode(project: Project, mode: str) -> None:
-    """Local mode hides .ratifypoint/ from Git."""
-    lines = [line for line in _lines(project.exclude) if line != LOCAL_LINE]
-    if mode == "local":
-        lines.append(LOCAL_LINE)
-    project.exclude.parent.mkdir(parents=True, exist_ok=True)
-    project.exclude.write_text("\n".join(lines) + "\n", encoding="utf-8")
-
-
-def _lines(path: Path) -> list[str]:
-    if not path.exists():
-        return []
-    return path.read_text(encoding="utf-8").splitlines()
-
-
-def _git(folder: Path, *args: str) -> str:
-    done = subprocess.run(
-        ["git", "-C", str(folder), *args], capture_output=True, text=True, check=True
-    )
-    return done.stdout.strip()
+    def local_path(self, scope: str) -> Path | None:
+        """Resolve only scopes belonging to the current logical project."""
+        for key in self.scope_keys:
+            prefix = f"./{key}/"
+            if scope.startswith(prefix):
+                return self.root / scope.removeprefix(prefix)
+        return None

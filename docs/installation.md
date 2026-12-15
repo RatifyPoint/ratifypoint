@@ -1,6 +1,6 @@
 # Install and manage RatifyPoint
 
-For your first project, follow the [quick start](../README.md#quick-start). The CLI requires Git and Python 3.11 or newer. Keep the Python environment you install into. The client plugins use the absolute path of its executable.
+For your first project, follow the [quick start](../README.md#quick-start). The CLI requires Python 3.11 or newer. You can use a personal store without Git. Keep the Python environment you install into. The client plugins use the absolute path of its executable.
 
 ## Install the Python tool
 
@@ -12,35 +12,32 @@ For your first project, follow the [quick start](../README.md#quick-start). The 
 
 Run [the connection step](../README.md#quick-start) for each client you want to use. The installer registers the MCP server and project-context hooks with that client. If you move the Python environment, run the connection step again from its new location.
 
-### Git author
+### Stores and authorship
 
-In the project where you will save records, check which name and email will appear in the record's author field. Teammates can read these fields in shared records.
+The first installation creates a personal store in `~/.local/share/ratifypoint/default/`. The initial author is your local account name. Review the `author` field in `~/.config/ratifypoint/settings.json` before sharing records. RatifyPoint honors `XDG_DATA_HOME` and `XDG_CONFIG_HOME` when set to absolute directories. Keep the user settings file local.
 
-```sh
-git config user.name
-git config user.email
-```
-
-To set an identity for just this repository, substitute the name and address you want to use.
+To use a standalone store with multiple projects, create it once. The example below selects projects with names such as `shop/orders` in their project settings.
 
 ```sh
-git config --local user.name "Your Name"
-git config --local user.email "you@example.com"
+ratifypoint store create policies --path "$HOME/team-policies" --applies-to 'shop/*'
+ratifypoint store update policies --language English
+ratifypoint store list
 ```
+
+To disable that store locally, run `ratifypoint store disconnect policies`. Its records stay on disk. To reconnect it or register a copy on another machine, run `ratifypoint store connect "$HOME/team-policies"` with the directory containing its `settings.json`.
 
 ### Other MCP clients
 
-For a client that supports MCP over standard input and output, configure the absolute path to the installed `ratifypoint` executable and pass `mcp` and `serve` as two arguments. Start the server with its working directory inside the target Git repository. The client can request project-wide context with `get_project_context`. Setup, saving and editing also require support for interactive MCP forms. The packaged client plugins provide automatic session-start context for Codex CLI and Claude Code.
+For a client that supports MCP over standard input and output, configure the absolute path to the installed `ratifypoint` executable and pass `mcp` and `serve` as two arguments. Start the server with its working directory in the target project. The client can request project-wide context with `get_context`. Saving and editing also require support for interactive MCP forms. The packaged client plugins provide automatic session-start context for Codex CLI and Claude Code.
 
 ## Troubleshooting
 
 | Symptom | What to check |
 | --- | --- |
 | The installer cannot find the client | Run the connection command from a terminal where the client's own command (`codex` or `claude`) is on `PATH`. |
-| The agent asks for a Git repository | Restart the client from inside the intended checkout. |
-| A new session misses a rule | Run `ratifypoint status` to see the storage mode, record count and plugin file status. Run `ratifypoint show` to inspect the stored context. Check the branch and scope. In Codex, review hook trust in `/hooks`, then start a new session to check delivery. |
-| Setup or saving is declined without a dialog | Enable MCP form elicitation in the client. In Codex, an active granular policy needs `mcp_elicitations = true`. A launcher or managed policy can override local settings. |
-| A record shows `DO NOT TRUST` | Read the full record. A stored knowledge field changed outside the confirmation flow. Ask the agent to walk you through cleanup so you can confirm or correct it. |
+| A new session misses a rule | Run `ratifypoint store list` to check active stores, then `ratifypoint get_context` to see startup context. Supply a file path to check scoped rules. Check the branch and scope. In Codex, review hook trust in `/hooks` and open a fresh session. |
+| Saving or editing is declined without a dialog | Enable MCP form elicitation in the client. In Codex, an active granular policy needs `mcp_elicitations = true`. A launcher or managed policy can override local settings. |
+| A record shows `DO NOT TRUST` | Read the full record. A stored knowledge field changed outside the confirmation flow. Ask the agent to review the current contents so you can confirm or correct it. |
 
 If you use a granular policy in `~/.codex/config.toml`, enable its `mcp_elicitations` field and preserve your other choices. This complete top-level example enables MCP dialogs as the sole approval category.
 
@@ -49,6 +46,15 @@ approval_policy = { granular = { sandbox_approval = false, rules = false, mcp_el
 ```
 
 Restart Codex after changing the policy. When reporting a problem, include the operating system, client, RatifyPoint version, command and error message. Remove personal or project information from the output before posting. [Report an issue](https://github.com/RatifyPoint/ratifypoint/issues)
+
+## Existing projects
+
+**2026.12.1 requires format 4.** Version 2026.12.0 used format 3 and different project settings. There is no automatic conversion. Changing the format number by hand will leave record IDs, links, scopes and verification data inconsistent.
+
+1. Before upgrading, close connected clients and back up the entire `.ratifypoint/` directory, including untracked files. For the old Local mode, check the main Git worktree. Keep the original checkout and backup intact.
+2. If you need continued access to existing history, keep using 2026.12.0 until you can migrate your records. To return to that version, use `uv tool install --force ratifypoint==2026.12.0` or `python -m pip install ratifypoint==2026.12.0` in the original environment. Reconnect each client and reopen the original checkout.
+3. To start fresh, use a separate folder outside the old project with no old project marker. Create an embedded store there or use the personal store. Review and save the rules you still need through MCP. These are new records with new IDs. The previous history stays in the backup.
+4. Update client integrations to use MCP `get_context` in place of `get_project_context`. Manage stores through the CLI. Use `ratifypoint store list` and `ratifypoint get_context` in place of `status` and `show`.
 
 ## Update or uninstall
 
@@ -59,4 +65,4 @@ Restart Codex after changing the policy. When reporting a problem, include the o
 
 **After upgrading**, run the original connection command for each client, then start a new session. In Codex, review any changed hooks in `/hooks`.
 
-**Before uninstalling**, run `ratifypoint uninstall codex` or `ratifypoint uninstall claude-code` for each client you connected. Then remove the Python tool using the matching command above. Project records stay in `.ratifypoint/`. Switching a previously shared project to Local also leaves already tracked files and commits in Git.
+**Before uninstalling**, run `ratifypoint uninstall codex` or `ratifypoint uninstall claude-code` for each client you connected. Then remove the Python tool using the matching command above. Uninstalling a client plugin leaves your personal and shared records in place.

@@ -17,7 +17,7 @@ every change.
 | `kind` | `rule`, `recommendation`, `decision`, `adr`, `fact`, `risk`, `procedure`, `question`, `profile` |
 | `title` | one line, up to 120 characters: the knowledge in a few words, with its key value (indexes show only the title) |
 | `statement` | the essence, up to 1,000 characters: one requirement or one piece of knowledge, only what the user stated or confirmed |
-| `scopes` | 1–32: `./` (the whole project), a folder (`app/`, everything inside it), a file (`app/pay.py`) or a `.gitignore`-style pattern (`**/docs/`, `**/*_test.py`) |
+| `scopes` | 1–32: `.` (the current project), `./` (the whole store), a folder (`app/`, everything inside it), a file (`app/pay.py`) or a `.gitignore`-style pattern (`**/docs/`, `**/*_test.py`) |
 | `exclusions` | 0–32 paths or patterns where the record does not apply |
 | `areas` | 0–5 topic tags; they help search and never change where a record applies |
 | `additions` | details for `get_record`, up to 20,000 characters |
@@ -25,10 +25,7 @@ every change.
 | `question_id` | the open question this record answers; the question counts as closed while the answer is in effect |
 | `related` | 0–10 ids of related records |
 
-Except for open profile JSON values, every other text field holds up to 1,000 characters; in lists, each item. A path in
-`scopes` and `exclusions` must exist when the record is saved; a pattern is not
-checked. `./` is stored as `project`; any other path starting with `./`, and `.`,
-is an error.
+Except for open profile JSON values, every other text field holds up to 1,000 characters; in lists, each item. Concrete paths in the current project must exist when saved. Patterns and paths in another project can be declared before that project is downloaded. Records store portable project-qualified paths. The store-wide scope is written as the literal `./`.
 
 ### 1.2. Fields of each kind
 
@@ -45,7 +42,7 @@ is an error.
 | `profile` | `entity_type` in lower case (`person`, `server`, `environment`, `service`, `site` or your own), `entity_name`, `properties` (a non-empty JSON object; the agent chooses keys and nesting) | — |
 
 `get_record_form` returns the same form for the agent, with a short example and the
-language to write in. When several kinds are requested, common fields appear once. The form explains how to split knowledge into independently reusable records.
+language to write in.
 
 ### Profile values and field selection
 
@@ -114,15 +111,15 @@ warnings. Full records and history retain these warnings too.
 
 ### 1.3. Service fields
 
-Set by RatifyPoint: `id`, `author` (`user.name` and `user.email` from Git),
+Set by RatifyPoint: `id`, `author` (the name from user settings),
 `producer` (the client's name), `confirmation` (`elicitation` — the user answered
 a direct MCP window), `created_at`, `state`, `replaced_by`,
 `replaces`, `answered_by`, `marks`, `state_changed` (who, when, how),
 `knowledge_hash` (the fingerprint of the knowledge) and `format_version`.
 
-**Id:** `<kind>-<first words of the title>-<4 random characters>`, for example
-`rule-run-tests-with-make-1a2b`; a title with no Latin letters or digits gives
-`<kind>-<6 random characters>`.
+**Id** follows `<store>~<kind>-<first words of the title>-<4 random characters>`, for example
+`default~rule-run-tests-with-make-1a2b`; a title with no Latin letters or digits gives
+`<store>~<kind>-<6 random characters>`.
 
 **States** in the file: `active`; `replaced` (a newer version exists); `outdated`
 (deleted — not delivered, the file stays). A question is **closed** while an
@@ -154,7 +151,7 @@ overrides a broader one. A record of a file does not apply to its folder.
 
 ### 1.5. Repeats and conflicts
 
-A **repeat** is a record with the same essence, the same scopes and exclusions and
+Within one store, a **repeat** is a record with the same essence, the same scopes and exclusions and
 overlapping periods in effect, whatever the kind; case, spaces and a final dot do
 not matter. A repeat is not saved: either `already recorded`, or the agent is asked
 to merge both into one version through `edit_record replace`, keeping the stronger
@@ -164,30 +161,31 @@ profile repeats one with the same type and name.
 A **conflict mark** is put mechanically: two facts currently in effect with one `key` and
 different values, or two profiles of one entity with different values of a
 property, sharing a scope; or two versions replacing the same record. RatifyPoint
-does not choose; the user does in a cleanup (`not_conflict` removes the mark).
+asks the user to resolve it (`not_conflict` removes the mark).
 
 ## 2. Files
 
-| Path | What |
+| Path | Purpose |
 |---|---|
-| `.ratifypoint/records/<kind>/<id>.json` | the project's records |
-| `.ratifypoint/settings.json` | the project is set up; `{"language": "…"}` |
-| `~/.ratifypoint/integrations/<client>/` | the plugin written by `ratifypoint install` |
+| `$XDG_CONFIG_HOME/ratifypoint/settings.json` | User author, `stores` mapping names to local paths, and optional personal `exclude_paths`. |
+| `$XDG_DATA_HOME/ratifypoint/default/` | Built-in personal store. |
+| `$XDG_DATA_HOME/ratifypoint/integrations/<client>/` | Installed client plugin. |
+| `<project>/.ratifypoint/settings.json` | Portable project name and optional embedded store descriptor. |
+| `<store>/settings.json`, `<store>/records/<kind>/<id>.json` | Store descriptor and records. |
 
-**Modes.** Shared: `.ratifypoint/` is in Git; every worktree has its own records
-from its branch. Local: the line `/.ratifypoint/` in `.git/info/exclude` hides it
-from Git, and records of all worktrees live in the main worktree.
+Linux defaults are `~/.config` and `~/.local/share`. New store records use format version 4. A store descriptor can contain `{"store":"shop","applies_to":["shop/*"]}`. A project marker such as `{"project":"shop/API"}` identifies the project across clones and moves. An embedded descriptor may contain both `project` and `store`. A standalone store without selectors can be addressed by name explicitly.
 
 **Editing by hand** is allowed. A changed knowledge field makes the record
 `DO NOT TRUST` until the user confirms it (`edit_record confirm`); `areas`,
 `related` and the service fields are not part of the knowledge.
 
+The user setting `exclude_paths` lists absolute directories (`~/` is accepted). The personal store is omitted for those directories and descendants. Embedded and shared stores still apply. A project marker contains `project`; an embedded store adds `store`, optional `language` and `applies_to` to that same file. Quote wildcard selectors on the command line. A store matches any listed exact project name, `family/*`, or `*`. Without selectors it remains available in its own checkout and by explicit name.
+
 ## 3. MCP tools
 
 The server speaks MCP over stdio in the handshake era (`initialize`); a client that
 first probes the 2026-07-28 era falls back to it, so confirmation windows reach
-the user as requests in the middle of a call. The project root is the Git root of
-the folder the client started the server in. Every answer is one text block; an
+the user as requests in the middle of a call. Each request uses the nearest project marker above the supplied working folder. With no marker, the working directory is the root. Every answer is one text block; an
 error is a result with `isError: true`. Input errors come as a list:
 
 ```text
@@ -201,14 +199,12 @@ use query, kinds, states.`
 
 | Tool | Input | When to use and result |
 |---|---|---|
-| `get_project_context` | `paths` (0–10) | when start context is missing or before editing or creating files; without paths — project-wide records and a count of scoped records; with paths — applicable scoped records, without those for the whole project; read relevant indexed records with `get_record` |
-| `get_record` | `ids` (1–20), `details`, `history`, `fields` | read details of listed or found records or read before editing; full records by default, including profile parameters and restrictions; `details` adds metadata, `history` adds version summaries, `fields` selects exact JSON values |
+| `get_context` | `paths` (0–10) | retrieve missing or outdated context. Omit paths for project-wide records and a count of scoped records. Before editing or creating files, pass only paths that need context. |
+| `get_record` | `ids` (1–20), `details`, `history`, `fields` | read missing or outdated details of a listed or found record, or read its current version before editing. Full records include profile parameters and restrictions. `details` adds metadata, `history` adds version summaries, `fields` selects exact JSON values. |
 | `search_records` | `query`, `kinds`, `states` | find project knowledge not yet located, including entity profiles for read-only work; up to 50 summaries in relevance order; read relevant results with `get_record` and narrow the query when more match |
 | `get_record_form` | `kinds` | before preparing new records or changing fields when the form is not already available; required and optional fields, values, limits, examples and record language; use for a `save_record` or `edit_record` proposal |
 | `save_record` | `record` (one object) | new lasting knowledge the user stated or asked to keep; direct MCP confirmation before saving; returns saved id and contents, a duplicate notice, a skip result or requested corrections |
 | `edit_record` | `edit` (one object) | correct, extend, retire or recheck existing knowledge after reading it; proactively propose an update after a user correction or completed, user-approved change makes it outdated; clarify uncertainty or code/rule mismatches first; one directly confirmed operation; identical replacement fields return `Unchanged`; use the new id after replacement |
-| `init_project` | no arguments | when the user wants setup or a change of storage mode or record language; asks both questions through MCP and returns the chosen settings; configures knowledge storage, not infrastructure |
-| `clean_memory` | no arguments | when the user requests cleanup; returns the next review portion without changing records; apply proposals separately and continue until `Cleanup complete`, then report what was checked and changed |
 
 Every existing tool argument has a `description` in `inputSchema`. Types,
 required flags and enum values describe the call shape; descriptions explain
@@ -219,7 +215,7 @@ fields; these are documented below.
 
 | Argument | Type and requiredness | Meaning and existing restrictions |
 |---|---|---|
-| `get_project_context.paths` | optional string array | up to 10 project paths; prefer paths relative to the repository root and end folders with `/`; omit or pass `[]` for start context; a folder request does not list its subtree |
+| `get_context.paths` | optional string array | up to 10 project paths; prefer paths relative to the project root and end folders with `/`; omit or pass `[]` for start context; a folder request does not list its subtree |
 | `get_record.ids` | required string array | 1–20 record ids from context or search results |
 | `get_record.details` | optional boolean | author, timestamps, confirmation, client and lifecycle metadata; defaults to false; cannot be true with `fields` |
 | `get_record.history` | optional boolean | summaries of earlier and later versions; defaults to false; cannot be true with `fields`; read a version by id for its full contents |
@@ -239,26 +235,28 @@ Search reads record text, tags, scope paths and string property values, includin
 nested strings. It matches whole normalized words, not word fragments or meaning;
 JSON keys and non-string values are not searched. Empty queries browse newest
 first. A search result is a summary, so use `get_record` for the details needed
-by the task. If a filename search returns a mix of exact and word-only matches,
-summaries mark the case-sensitive exact filename matches. This ranking and its 50-result limit do not limit scope delivery.
+by the task. This ranking and its 50-result limit do not limit scope delivery.
 
-The four reading tools and `clean_memory` retrieve project knowledge. Setup,
-saving and editing require the user to approve the proposed operation. Calling
-`init_project` again lets the user choose new project settings.
+Record creation and editing require direct MCP confirmation. Store administration uses the CLI.
 
-The server's instructions tell the agent to reuse available context and call
-`get_project_context` without paths when the start context is missing or outdated. Reuse current file
-context and record details across steps. Before editing or creating files,
-request only paths whose context is missing or outdated.
+Reuse the start context delivered in this session. Call `get_context`
+without paths only when that context is missing or outdated. Before editing or
+creating files, pass only file paths whose context is missing or outdated.
+Reuse current record details across steps. A title in an index may still need
+a `get_record` lookup for details. Before editing a record, read its current
+version.
 
 Consult saved knowledge when the task needs project-specific requirements,
 earlier decisions, facts or procedures. Before connecting to, querying or changing
 a project resource, server, service, environment or database, consult its relevant
 profile, including for read-only work, without waiting for the user to request a
-RatifyPoint lookup. Read a listed record with `get_record`; otherwise, find it
-with `search_records` by topic, entity name or alias, then read the relevant
-results. Profile summaries omit parameters and restrictions; procedure summaries
+RatifyPoint lookup. Use `search_records` to locate records by topic, entity
+name or alias. Use `get_record` for the details the task still needs.
+Profile summaries omit parameters and restrictions; procedure summaries
 omit steps. Apply scopes, dates and warnings.
+
+When searching for a filename such as `review.txt`, summaries mark the
+case-sensitive filename matches if other visible results match only its words.
 
 Propose only lasting knowledge the user stated or asked to keep, after reading
 `get_record_form` for its kind. Use `save_record` for new knowledge and
@@ -303,7 +301,7 @@ changed meanwhile, the operation stops and asks for a new proposal.
 ### 3.2. `save_record`
 
 Send `{"record": {"kind": "rule", ...}}`. The record must pass form, author,
-project setup, secret, scope and link checks before a window is requested.
+store, secret, scope and link checks before a window is requested.
 Read the form first. Before creating a profile, look for the same entity and use
 `edit_record` to extend an existing profile instead.
 Duplicates return `Already recorded` or direct the agent to `edit_record`.
@@ -350,52 +348,7 @@ The `confirm` action requests direct user confirmation that an existing record i
 correct; it is not approval supplied by the agent. A declined confirmation must
 not be retried unless the user asks.
 
-### 3.4. `init_project`
-
-Call without arguments. The user selects storage mode and record language in
-MCP forms. Choosing English completes setup. Choosing Other opens a separate
-text field for the language name. Settings are saved once both choices are complete. Running it
-again changes the settings; refusal or failure leaves them unchanged.
-
-### 3.5. `clean_memory`
-
-The first call remembers the active records; each call returns the next portion
-of up to about 8,000 tokens; after the last one, `Cleanup complete`. Three passes,
-each item with one question:
-
-1. **records to doubt**, each with its reasons: `DO NOT TRUST`, a scope path that
-   no longer exists, an expired date, or a file in its scopes that changed in Git
-   more than a day after the record was saved or last confirmed (`app/pay.py
-   changed in Git after the record was saved or last confirmed on 2026-10-01
-   (commits: 3).`) — the code a record is about may have moved on; the first day's
-   commits are the work the record was saved with; folders and patterns are not
-   checked this way; `edit_record confirm` says the record still holds;
-2. **duplicates and contradictions**: all records currently in effect of one scope and one
-   section of the context (ADRs with decisions, facts with profiles), with the
-   pairs worded alike (`Worded alike: [a] and [b].` when at least half of their
-   significant words are the same): which say the same thing, which contradict
-   each other, which state several requirements; a set of records already shown
-   under another scope is not shown again. A contradiction the user can't decide
-   yet becomes a question whose `related` names both records;
-3. **open questions** and records currently in effect in their scope that share
-   words with them.
-
-Pass 1 also flags changes to records named in `related`: their knowledge, state,
-effective dates or successor versions. Links retain their original IDs; later
-versions are followed for review. This is a review prompt, not a dependency or a
-verdict that the referring record is wrong. It does not add linked records to
-scope delivery or propagate invalidation through the graph. Confirming the
-referring record records a snapshot under `marks.related_review`; subsequent
-confirmation of either record alone does not trigger another review. Adding a
-link acknowledges only that new link, preserving any outstanding reviews.
-A link without a baseline needs one initial review.
-
-Records that stopped being active during the run are left out of later portions.
-Empty passes are named in the next portion; `Cleanup complete` counts the items
-of each pass, and the agent tells the user what was checked, found and changed.
-Each portion's next-step text states that cleanup only reads records. Corrections
-and new records use separate `edit_record` or `save_record` calls, each requiring
-direct MCP confirmation, before proceeding to the next portion.
+All six tools accept an optional absolute `cwd`. Record tools also accept `store` to address a connected store explicitly. IDs identify the owning store as `store~id`. Editing, merging and linking stay within that store.
 
 ## 4. Delivery
 
@@ -406,7 +359,7 @@ title and `Run when:`, followed by `Steps and conditions: get_record(ids=["<id>"
 a profile shows its entity type and name, followed by
 `Parameters and restrictions: get_record(ids=["<id>"]).` The call contains the
 actual id of that record. These shared lines appear in search, path context,
-cleanup and CLI output. Marks follow the line:
+CLI output. Marks follow the line:
 
 | Mark | When |
 |---|---|
@@ -425,8 +378,8 @@ along with `Replaced by …`, `Outdated.`, `Closed.` and expiry where applicable
 **Start context:** the records with the scope `./`, under `Scope: ./ (the whole
 project)` — rules, risks and open questions in full, an index `[id] title` of the
 other kinds. Both forms retain scope exclusions and warnings. One line counts
-the records for folders and files and names `get_project_context` for file
-paths whose context is missing or outdated, and
+the records for folders and files and names `get_context` for file
+paths whose current context is missing or outdated, and
 `search_records` for topics or entities, including resource, server, service,
 environment and database profiles. The index heading reads:
 
@@ -435,12 +388,10 @@ INDEX (titles only; profile details and procedure steps: get_record; topic or en
 ```
 
 The header uses `get_record(ids=["<id>"])` for full records. Answered questions are not
-delivered. A project not set up gets `RatifyPoint is not set up here. If the user
-wants it, call init_project.`; a set-up project without records gets `No records
-yet.`
+delivered. An empty workspace shows its available stores and `No records yet.`
 
 **By path:** the records that apply to any of the paths (see 1.4), without those for
-the whole project, by section. The header says to call `get_project_context()`
+the whole project, by section. The header says to call `get_context()`
 without paths if the start context is missing; it does not add project-wide
 records to this response. Each line ends with `Applies to: <scopes>` and the
 exclusions as `; not in <paths>`. With none: `No records apply to <paths> beyond
@@ -464,13 +415,7 @@ The hook gives the whole start context, however long. Codex gets it in full: the
 plugin sets `additionalContextLimit: 0`. Claude Code shows up to 10,000 characters
 in place and saves a longer text to a file with a preview of its beginning; such a
 text starts with `RatifyPoint context of <N> characters. If you see only its
-beginning and a file path, read the whole file now: all of it applies.` Outside
-Git the hook prints nothing.
-
-At a session start (not a subagent's) the user sees one line (`systemMessage`):
-`RatifyPoint: 12 project records; the agent got the start context.`,
-`RatifyPoint is not set up here; the agent knows it can set it up.`, or
-`RatifyPoint: no start context: <error>`.
+beginning and a file path, read the whole file now: all of it applies.` At session start the user sees the total number of delivered records followed by each active store’s count on a separate line, or a startup error. Indexed titles count once. Records available only through path lookup or search are excluded.
 
 ## 6. CLI
 
@@ -478,8 +423,12 @@ At a session start (not a subagent's) the user sees one line (`systemMessage`):
 |---|---|
 | `ratifypoint install claude-code\|codex` | writes the plugin and registers it with the client; again — updates it |
 | `ratifypoint uninstall claude-code\|codex` | removes the registration and the plugin; records stay |
-| `ratifypoint status` | the project, integrations, start context size and problems; exit 1 on problems; outside Git — the integrations, exit 0 |
-| `ratifypoint show [PATH…]` | the project's knowledge as the agent gets it: without paths the start context and every record for folders and files with where it applies; with paths (from the current folder) the answer of `get_project_context` for them |
+| `ratifypoint get_context [PATH…]` | Start context without paths, or scoped knowledge for up to ten project paths. Uses the same path resolution, rendering and delivery receipt as MCP `get_context`. |
+| `ratifypoint store list` | JSON inventory of known stores, local paths, connection state and activity for this directory. |
+| `ratifypoint store create [NAME] [--project FAMILY/NAME] [--path DIR]` | Create and connect an embedded store in the project by default. For a standalone store provide its name and path. |
+| `ratifypoint store connect DIR` | Connect an existing or moved copy by its descriptor directory. |
+| `ratifypoint store update NAME` | Supply `--language LANGUAGE` or `--applies-to [SELECTOR …]`. Both options also work at creation. Selectors replace the list. An empty list clears it. |
+| `ratifypoint store disconnect NAME` | Disconnect locally across projects, including its embedded checkout. Reconnecting is explicit. Store files remain available on disk. |
 | `ratifypoint report [--since YYYY-MM-DD]` | compare current scoped record versions with successful context responses before each file’s first edit in the client logs (default: last 7 days); verified, missing evidence and unverified versions per client |
 | `ratifypoint mcp serve` | the MCP server on stdio; direct confirmation in all clients |
 | `ratifypoint hook session-start <client>` | the start hook (started by the client) |
@@ -501,8 +450,7 @@ scripts directory. Hook paths are shell-quoted. The client does not need that
 directory in `PATH`. Installation validates the CLI and prepares plugin contents
 before replacing an existing integration. Repeating `install` regenerates these
 paths and renews client registration. Run it from the persistent installation you
-intend to use, including after moving that installation. `status` compares plugin
-files; it does not establish runtime loading or hook trust in the client.
+intend to use, including after moving that installation.
 
 `report` reads the logs only: Claude Code's sessions of the project folder under
 `~/.claude/projects/` and Codex sessions under `~/.codex/sessions/` started inside
@@ -512,7 +460,7 @@ project-wide context are not assessed.
 
 For the first successful native file-tool edit of each file, the report compares
 **today's applicable records** created before the edit against the versions in
-successful `get_project_context` responses before it, including responses before
+successful `get_context` responses before it, including responses before
 `--since`. Active, unanswered and unexpired records are selected by the same
 function as delivery; exclusions apply. Future `effective_from` dates remain
 visible with their normal marker.
@@ -539,6 +487,14 @@ Example summary lines:
 Codex: 2 sessions; files with records for folders and files changed: 3; current versions received before the change: 2; unverified: 1.
 Verified coverage: 2 of 3 (67%).
 ```
+
+### Local request diagnostics
+
+Output is off by default. Set `RATIFYPOINT_LOG_OUTPUT=stderr` for local JSON
+Lines. `RATIFYPOINT_LOG_LEVEL` accepts DEBUG, INFO (default), WARNING or ERROR.
+Each qualifying request produces one diagnostic line with safe input summaries,
+timing and outcome. Stdout retains the command or protocol response. The host
+may capture stderr. Review diagnostics before sharing them. A delivery receipt identifies the record versions returned to a client. A diagnostic line describes the request itself.
 
 ## 7. Functional verification
 

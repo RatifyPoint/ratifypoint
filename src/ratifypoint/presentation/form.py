@@ -26,7 +26,8 @@ MEANINGS = {
     "show only the title",
     "statement": "one user-stated or confirmed point in one paragraph",
     "scopes": "the narrowest applicable file, folder/ (including descendants) "
-    'or .gitignore pattern like "**/docs/". Use "./" for the whole project. No "!"',
+    'or .gitignore pattern like "**/docs/". Use "." for the current project or "./" '
+    'for all consumers of this store. No "!"',
     "exclusions": "paths or patterns where it does not apply",
     "areas": "topic labels for search; they do not change where it applies",
     "additions": "examples, explanations, code; shown only by get_record",
@@ -100,14 +101,14 @@ EXAMPLES: dict[str, dict[str, object]] = {
         "type": "required",
         "title": "Run tests with make test",
         "statement": "Run the tests with make test.",
-        "scopes": ["./"],
+        "scopes": ["."],
     },
     "recommendation": {
         "kind": "recommendation",
         "title": "Small pull requests",
         "statement": "Keep pull requests under 400 changed lines.",
         "when_to_deviate": "Generated code.",
-        "scopes": ["./"],
+        "scopes": ["."],
     },
     "decision": {
         "kind": "decision",
@@ -138,7 +139,7 @@ EXAMPLES: dict[str, dict[str, object]] = {
         "observed_at": "2026-09-26",
         "key": "python.version",
         "value": "3.12",
-        "scopes": ["./"],
+        "scopes": ["."],
     },
     "risk": {
         "kind": "risk",
@@ -179,7 +180,7 @@ EXAMPLES: dict[str, dict[str, object]] = {
             "memory": {"bytes": 134721630208},
             "restrictions": ["Development workloads only."],
         },
-        "scopes": ["./"],
+        "scopes": ["."],
     },
 }
 

@@ -23,10 +23,11 @@ from functional_run import (
     RULE,
     FormInputs,
     call,
-    complete_cleanup,
+    environment,
     make_project,
     record_files,
     result_text,
+    run_cli,
     saved_id,
 )
 from functional_run import (
@@ -34,6 +35,7 @@ from functional_run import (
 )
 from mcp.client.session import ClientRequestContext, ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
+from store_workflow import run as store_run
 
 
 class HeldApproval(FormInputs):
@@ -61,7 +63,10 @@ async def project_client(
     executable: Path, project: Path, forms: FormInputs
 ) -> AsyncIterator[ClientSession]:
     server = StdioServerParameters(
-        command=str(executable), args=["mcp", "serve"], cwd=project
+        command=str(executable),
+        args=["mcp", "serve"],
+        cwd=project,
+        env=environment(project.parent / "user"),
     )
     async with stdio_client(server) as (reader, writer):
         async with ClientSession(reader, writer, elicitation_callback=forms) as client:
@@ -79,19 +84,13 @@ def git(project: Path, *arguments: str, check: bool = True) -> str:
     return completed.stdout + completed.stderr
 
 
-async def initialize(client: ClientSession, forms: FormInputs) -> None:
-    forms.accept("shared")
-    forms.accept("english")
-    await call(client, "init_project", {}, "set up here")
-
-
 async def save_rule(client: ClientSession, forms: FormInputs, statement: str) -> str:
     forms.accept("approve")
     return saved_id(
         await call(
             client,
             "save_record",
-            {"record": {**RULE, "statement": statement}},
+            {"store": "generated", "record": {**RULE, "statement": statement}},
             "Saved as",
         )
     )
@@ -122,12 +121,13 @@ async def save_retention_policies(
                     client,
                     "save_record",
                     {
+                        "store": "generated",
                         "record": {
                             **RULE,
                             "title": f"Subsystem {number} retention",
                             "statement": "Retain exports for 30 days.",
                             "scopes": [f"src/subsystem-{number}/*.py"],
-                        }
+                        },
                     },
                     "Saved as",
                 )
@@ -141,7 +141,9 @@ async def branch_lifecycle(executable: Path, project: Path) -> None:
     git(project, "checkout", "-b", "main")
     forms = FormInputs()
     async with project_client(executable, project, forms) as client:
-        await initialize(client, forms)
+        run_cli(
+            executable, project, project.parent / "user", "store", "create", "generated"
+        )
         original = await save_rule(client, forms, "Retain exports for 30 days.")
         git(project, "add", ".ratifypoint")
         git(project, "commit", "-qm", "Initial approved policy")
@@ -151,9 +153,9 @@ async def branch_lifecycle(executable: Path, project: Path) -> None:
         )
         git(project, "add", ".ratifypoint")
         git(project, "commit", "-qm", "Development policy")
-        await call(client, "get_project_context", {}, "14 days")
+        await call(client, "get_context", {}, "14 days")
         git(project, "checkout", "main")
-        context = result_text(await call(client, "get_project_context", {}, "30 days"))
+        context = result_text(await call(client, "get_context", {}, "30 days"))
         assert "14 days" not in context
         worktree = project.parent / "release-worktree"
         git(project, "worktree", "add", "-b", "release", str(worktree))
@@ -164,8 +166,8 @@ async def branch_lifecycle(executable: Path, project: Path) -> None:
             await replace_rule(
                 release_client, release_forms, original, "Retain exports for 60 days."
             )
-            await call(release_client, "get_project_context", {}, "60 days")
-            await call(client, "get_project_context", {}, "30 days")
+            await call(release_client, "get_context", {}, "60 days")
+            await call(client, "get_context", {}, "30 days")
         main_version = await replace_rule(
             client, forms, original, "Retain exports for 90 days."
         )
@@ -173,14 +175,12 @@ async def branch_lifecycle(executable: Path, project: Path) -> None:
         git(project, "commit", "-qm", "Main policy")
         merged = git(project, "merge", "dev", "--no-edit", check=False)
         assert "CONFLICT" in merged, merged
-        await call(client, "get_project_context", {}, "Git merge conflict markers")
+        await call(client, "get_context", {}, "Git merge conflict markers")
         source = f".ratifypoint/records/rule/{original}.json"
         git(project, "checkout", "--ours", "--", source)
         git(project, "add", ".ratifypoint")
         git(project, "commit", "-qm", "Keep both alternatives for explicit review")
-        context = result_text(
-            await call(client, "get_project_context", {}, "Conflicts with")
-        )
+        context = result_text(await call(client, "get_context", {}, "Conflicts with"))
         assert development in context and main_version in context
         forms.accept("approve")
         reply = await call(
@@ -196,21 +196,22 @@ async def branch_lifecycle(executable: Path, project: Path) -> None:
             "Replaced:",
         )
         final = result_text(reply).split(" → ", 1)[1].split(".", 1)[0]
-        context = result_text(await call(client, "get_project_context", {}, "45 days"))
+        context = result_text(await call(client, "get_context", {}, "45 days"))
         assert "Conflicts with" not in context
-        await complete_cleanup(client)
         git(project, "add", ".ratifypoint")
         git(project, "commit", "-qm", "Approve reconciled policy")
     async with project_client(executable, project, forms) as client:
         await call(client, "get_record", {"ids": [final], "history": True}, original)
-        await call(client, "get_project_context", {}, "45 days")
+        await call(client, "get_context", {}, "45 days")
 
 
 async def concurrent_lifecycle(executable: Path, project: Path) -> None:
     make_project(project)
     first, second = HeldApproval(), HeldApproval()
     async with project_client(executable, project, first) as first_client:
-        await initialize(first_client, first)
+        run_cli(
+            executable, project, project.parent / "user", "store", "create", "generated"
+        )
         original = await save_rule(
             first_client, first, "Use one approved retention policy."
         )
@@ -254,7 +255,7 @@ async def concurrent_lifecycle(executable: Path, project: Path) -> None:
                 "A rejected edit created an orphan version"
             )
             current = result_text(successful[0]).split(" → ", 1)[1].split(".", 1)[0]
-            await call(first_client, "get_project_context", {}, current)
+            await call(first_client, "get_context", {}, current)
             first.accept("approve")
             await call(
                 first_client,
@@ -267,7 +268,6 @@ async def concurrent_lifecycle(executable: Path, project: Path) -> None:
                 },
                 "Confirmed:",
             )
-            await complete_cleanup(first_client)
     async with project_client(executable, project, first) as client:
         await call(
             client,
@@ -282,7 +282,9 @@ async def switched_approval_lifecycle(executable: Path, project: Path) -> None:
     git(project, "checkout", "-b", "main")
     forms = HeldApproval()
     async with project_client(executable, project, forms) as client:
-        await initialize(client, forms)
+        run_cli(
+            executable, project, project.parent / "user", "store", "create", "generated"
+        )
         original = await save_rule(
             client, forms, "Use the policy of the checked-out branch."
         )
@@ -299,10 +301,11 @@ async def switched_approval_lifecycle(executable: Path, project: Path) -> None:
                 await client.call_tool(
                     "save_record",
                     {
+                        "store": "generated",
                         "record": {
                             **RULE,
                             "statement": "A proposal approved only for main.",
-                        }
+                        },
                     },
                 )
             )
@@ -317,26 +320,27 @@ async def switched_approval_lifecycle(executable: Path, project: Path) -> None:
             "Confirmation crossed from main into dev and wrote there"
         )
         assert record_files(project) == before
-        await call(client, "get_project_context", {}, original)
+        await call(client, "get_context", {}, original)
         approved_dev = await save_rule(
             client, forms, "A new proposal approved for dev."
         )
         git(project, "add", ".ratifypoint")
         git(project, "commit", "-qm", "Approved dev knowledge")
         git(project, "checkout", "main")
-        context = result_text(await call(client, "get_project_context", {}, original))
+        context = result_text(await call(client, "get_context", {}, original))
         assert approved_dev not in context
         git(project, "merge", "dev", "--no-edit")
     async with project_client(executable, project, forms) as client:
-        await call(client, "get_project_context", {}, approved_dev)
-        await complete_cleanup(client)
+        await call(client, "get_context", {}, approved_dev)
 
 
 async def damaged_record_lifecycle(executable: Path, project: Path) -> None:
     make_project(project)
     forms = FormInputs()
     async with project_client(executable, project, forms) as client:
-        await initialize(client, forms)
+        run_cli(
+            executable, project, project.parent / "user", "store", "create", "generated"
+        )
         healthy = await save_rule(
             client, forms, "Keep healthy knowledge readable during recovery."
         )
@@ -346,7 +350,7 @@ async def damaged_record_lifecycle(executable: Path, project: Path) -> None:
         failures = []
         for contents in (b"{", b"null", b"[]", b'{"id": "wrong"}', b"\xff"):
             path.write_bytes(contents)
-            reply = await client.call_tool("get_project_context", {})
+            reply = await client.call_tool("get_context", {})
             text = result_text(reply)
             if reply.is_error or healthy not in text or "Tell the user:" not in text:
                 failures.append({"contents": repr(contents), "response": text})
@@ -354,9 +358,9 @@ async def damaged_record_lifecycle(executable: Path, project: Path) -> None:
         settings = project / ".ratifypoint/settings.json"
         original_settings = settings.read_bytes()
         settings.write_bytes(b"\xff")
-        reply = await client.call_tool("get_project_context", {})
+        reply = await client.call_tool("get_context", {})
         text = result_text(reply)
-        if reply.is_error or healthy not in text or "Tell the user:" not in text:
+        if not reply.is_error or str(settings) not in text:
             failures.append({"contents": "settings: invalid UTF-8", "response": text})
         settings.write_bytes(original_settings)
         (project.parent / "damaged-responses.json").write_text(
@@ -365,7 +369,7 @@ async def damaged_record_lifecycle(executable: Path, project: Path) -> None:
         legacy_author = json.loads(original)
         legacy_author["author"]["email"] = ""
         path.write_text(json.dumps(legacy_author), encoding="utf-8")
-        await call(client, "get_project_context", {}, damaged)
+        await call(client, "get_context", {}, damaged)
         forms.accept("approve")
         await call(
             client,
@@ -376,7 +380,6 @@ async def damaged_record_lifecycle(executable: Path, project: Path) -> None:
         final = await replace_rule(
             client, forms, damaged, "The recovered record is approved again."
         )
-        await complete_cleanup(client)
     async with project_client(executable, project, forms) as client:
         await call(client, "get_record", {"ids": [healthy, final]}, "recovered")
     assert not failures, failures
@@ -429,7 +432,14 @@ async def interrupted_write_lifecycle(executable: Path, project: Path) -> None:
     original = ""
     try:
         async with project_client(executable, project, forms) as client:
-            await initialize(client, forms)
+            run_cli(
+                executable,
+                project,
+                project.parent / "user",
+                "store",
+                "create",
+                "generated",
+            )
             predecessors = await save_retention_policies(client, forms)
             original = predecessors[0]
             git(project, "add", ".ratifypoint")
@@ -464,12 +474,12 @@ async def interrupted_write_lifecycle(executable: Path, project: Path) -> None:
             traceback.format_exc(), encoding="utf-8"
         )
     assert killed.is_set(), "The scenario did not interrupt the actual server"
-    journal = project / ".git/ratifypoint-write.json"
+    journal = project / ".ratifypoint/.pending-write.json"
     assert journal.exists(), "The interruption missed the multi-file publication"
     branch = git(project, "branch", "--show-current").strip()
     git(project, "checkout", "-b", "after-interruption")
     async with project_client(executable, project, forms) as client:
-        await call(client, "get_project_context", {}, "original checkout", error=True)
+        await call(client, "get_context", {}, "original checkout")
         git(project, "checkout", branch)
         successor_path = next(
             path
@@ -480,10 +490,10 @@ async def interrupted_write_lifecycle(executable: Path, project: Path) -> None:
         external_edit = json.loads(approved_bytes)
         external_edit["statement"] = "An external edit after the interruption."
         successor_path.write_text(json.dumps(external_edit), encoding="utf-8")
-        await call(client, "get_project_context", {}, "changed outside", error=True)
+        await call(client, "get_context", {}, "changed outside")
         assert successor_path.read_text() == json.dumps(external_edit)
         successor_path.write_bytes(approved_bytes)
-        context = result_text(await call(client, "get_project_context", {}, "14 days"))
+        context = result_text(await call(client, "get_context", {}, "14 days"))
         assert "30 days" not in context, (
             "After interruption both the predecessor and its approved replacement "
             "are delivered as current knowledge"
@@ -494,7 +504,6 @@ async def interrupted_write_lifecycle(executable: Path, project: Path) -> None:
             {"ids": [successor_path.stem], "history": True},
             original,
         )
-        await complete_cleanup(client)
     assert not journal.exists(), "Recovery left a pending approved write"
 
 
@@ -502,9 +511,16 @@ async def local_worktree_recovery(executable: Path, project: Path) -> None:
     make_project(project)
     forms = FormInputs()
     async with project_client(executable, project, forms) as client:
-        forms.accept("local")
-        forms.accept("english")
-        await call(client, "init_project", {}, "local mode")
+        run_cli(
+            executable,
+            project,
+            project.parent / "user",
+            "store",
+            "create",
+            "generated",
+            "--applies-to",
+            "*",
+        )
         predecessors = await save_retention_policies(client, forms)
         original = predecessors[0]
     git(project, "commit", "--allow-empty", "-qm", "Start local worktree lifecycle")
@@ -514,7 +530,7 @@ async def local_worktree_recovery(executable: Path, project: Path) -> None:
     killed = Event()
     try:
         async with project_client(executable, worktree, forms) as client:
-            await call(client, "get_project_context", {}, original)
+            await call(client, "get_context", {}, original)
 
             async def interrupt() -> None:
                 await anyio.to_thread.run_sync(
@@ -544,18 +560,17 @@ async def local_worktree_recovery(executable: Path, project: Path) -> None:
             traceback.format_exc(), encoding="utf-8"
         )
     assert killed.is_set()
-    journal = project / ".git/ratifypoint-write.json"
+    journal = project / ".ratifypoint/.pending-write.json"
     assert journal.exists(), "The interruption missed the multi-file publication"
     async with project_client(executable, project, forms) as client:
-        context = result_text(await call(client, "get_project_context", {}, "14 days"))
+        context = result_text(await call(client, "get_context", {}, "14 days"))
         assert "30 days" not in context
         await call(
             client, "get_record", {"ids": [original], "history": True}, "Replaced by"
         )
-        await complete_cleanup(client)
     assert not journal.exists()
     async with project_client(executable, worktree, forms) as client:
-        await call(client, "get_project_context", {}, "14 days")
+        await call(client, "get_context", {}, "14 days")
 
 
 async def run(executable: Path, workspace: Path) -> None:
@@ -570,7 +585,8 @@ async def run(executable: Path, workspace: Path) -> None:
         ("interrupted-write", interrupted_write_lifecycle),
         ("local-worktree-recovery", local_worktree_recovery),
     ]
-    await core_run(executable, core, None)
+    await core_run(executable, core)
+    await store_run(executable, workspace / "stores")
     outcomes: list[dict[str, object]] = []
     for name, scenario in cases:
         folder = workspace / name

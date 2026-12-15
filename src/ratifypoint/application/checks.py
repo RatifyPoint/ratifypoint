@@ -2,38 +2,21 @@
 
 from ..knowledge import secrets_in
 from ..model.form import Record
-from ..model.scope import PROJECT, is_pattern
-from .session import Session
-from .versions import author
-
-NOT_SET_UP = (
-    "RatifyPoint is not set up in this project. Fix: call init_project(); it asks "
-    "the user where to keep records and in which language, then save again."
-)
-
-
-def author_problems(session: Session) -> list[str]:
-    """The author of new records and changes comes from Git."""
-    if all(author(session.project.root).values()):
-        return []
-    return [
-        "Git user.name and user.email are not set. Fix: ask the user to set them "
-        "with git config."
-    ]
+from ..model.scope import STORE_WIDE, is_pattern
+from ..storage import Project
 
 
 def record_problems(
-    session: Session, record: Record, every: dict[str, Record]
+    project: Project, record: Record, every: dict[str, Record]
 ) -> list[str]:
     """Secrets, the set-up, paths and links of a record valid in form."""
     problems = secrets_in(record)
-    if not session.project.set_up:
-        problems.append(NOT_SET_UP)
     for name in ("scopes", "exclusions"):
         for number, path in enumerate(record.get(name) or [], start=1):
-            if path == PROJECT or is_pattern(path):
+            if path == STORE_WIDE or is_pattern(path):
                 continue
-            if not session.file(path).exists():
+            local = project.local_path(path)
+            if local is not None and not local.exists():
                 problems.append(
                     f'{name}[{number}]: path "{path}" does not exist. '
                     "Fix: use an existing path or a path pattern."

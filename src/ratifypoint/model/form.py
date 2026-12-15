@@ -15,7 +15,7 @@ from typing import Any
 
 from .json import json_value
 from .profile import profile_properties
-from .scope import WHOLE_PROJECT
+from .scope import STORE_WIDE
 
 # A saved record: form fields plus the fields RatifyPoint sets.
 Record = Mapping[str, Any]
@@ -43,7 +43,7 @@ LEVELS = ("low", "medium", "high")
 # The states of a record; "closed" is computed for questions.
 STATES = ("active", "outdated", "replaced", "closed")
 MAX_RELATED = 10
-FORMAT_VERSION = 3
+FORMAT_VERSION = 4
 
 # Set by RatifyPoint, in file order; the agent never
 # sends them.
@@ -261,10 +261,8 @@ def stored_errors(record: Mapping[str, object]) -> list[str]:
         "stored record",
     )
     version = record.get("format_version")
-    if type(version) is not int or not 1 <= version <= FORMAT_VERSION:
-        errors.append(
-            f"format_version: expected an integer from 1 to {FORMAT_VERSION}."
-        )
+    if type(version) is not int or version != FORMAT_VERSION:
+        errors.append(f"format_version: expected {FORMAT_VERSION}, got {version!r}.")
     if record.get("state") == "replaced" and not record.get("replaced_by"):
         errors.append("replaced_by: a replaced record must name its successor.")
     return errors
@@ -359,13 +357,14 @@ def _scope_path(field: Field, value: str, name: str) -> list[str]:
     # Negation would hide where a record does not apply; exclusions say it.
     if value.startswith("!"):
         errors.append(f'{name}: "!" is not allowed. Fix: use exclusions instead.')
-    # The scope "./" is stored as "project" before this check; a path kept with
-    # "./" or "." would match no file.
-    if value == "." or value.startswith(WHOLE_PROJECT):
-        errors.append(
-            f'{name}: "{value}" is not a path from the project root. Fix: write '
-            'it without "./".'
-        )
+    if value != STORE_WIDE and (
+        not value.startswith("./")
+        or "//" in value
+        or "\\" in value
+        or ":" in value
+        or "/./" in value
+    ):
+        errors.append(f"{name}: expected a project-qualified file or folder scope.")
     return errors
 
 
