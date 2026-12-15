@@ -111,14 +111,13 @@ def _apply(
     store: Store,
     records: list[Record],
 ) -> str:
-    author = ctx.workspace.author
     fields = change.fields
     if change.action == "replace":
         assert change.replacement is not None
         ids = [record["id"] for record in change.targets]
         new = create(
             store,
-            author,
+            ctx.author,
             records,
             change.replacement,
             ctx.client,
@@ -139,10 +138,10 @@ def _apply(
         )
     target = change.targets[0]
     if change.action == "delete":
-        retire(store, author, target, "outdated", "elicitation")
+        retire(store, ctx.author, target, "outdated", "elicitation")
         return f"Deleted: {target['id']} is outdated and no longer delivered."
     if change.action == "restore":
-        retire(store, author, target, "active", "elicitation")
+        retire(store, ctx.author, target, "active", "elicitation")
         return f"Restored: {target['id']} is delivered again."
     if change.action == "close":
         _write(ctx, store, target, answered_by=fields["answer_id"])
@@ -190,7 +189,7 @@ def _write(
             **record,
             **changes,
             "state_changed": {
-                "by": {"name": ctx.workspace.author},
+                "by": ctx.author.as_record(store),
                 "at": now(),
                 "confirmation": "elicitation",
             },

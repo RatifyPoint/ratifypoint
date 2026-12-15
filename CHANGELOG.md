@@ -1,5 +1,10 @@
 # Public releases
 
+## 2026.12.2 · 2026-12-15
+
+- Capture the OS username once per request and use the active project's Git name and email when available. Personal records keep only the OS username.
+- Read existing 2026.12.1 records without migration. [Upgrade all clients sharing a store](docs/installation.md#existing-projects) before writing or editing records with the new author fields.
+
 ## 2026.12.1 · 2026-12-15
 
 - **Breaking change for existing projects.** Record format 4 and portable project settings require a separate migration. [Back up your records before upgrading](docs/installation.md#existing-projects).

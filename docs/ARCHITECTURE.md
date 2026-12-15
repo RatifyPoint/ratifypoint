@@ -23,6 +23,8 @@ For example, the CLI command `ratifypoint get_context`, the MCP tool `get_contex
 
 ## Saving a record
 
+The pipeline captures the OS username and any Git name and email for the request's working directory in `RequestContext.author`. It keeps that identity through confirmation. The [author fields](REFERENCE.md#13-service-fields) on a new version and on a state change follow the same policy. Personal records retain only the username.
+
 An MCP request selects a destination, validates the proposal and asks the user to confirm its contents. A decline leaves the records unchanged. After confirmation the application locks the destination, rechecks the store and current records, and verifies the Git revision when applicable. If the approved change still matches, it writes the record and any associated history. A replacement preserves its predecessor and updates the links between versions.
 
 ## Development and verification

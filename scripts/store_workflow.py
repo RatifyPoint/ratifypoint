@@ -1,6 +1,7 @@
 """Run the complete portable-store workflow using installed CLI and MCP processes."""
 
 import argparse
+import getpass
 import json
 import shutil
 import subprocess
@@ -96,12 +97,35 @@ async def run(executable: Path, workspace: Path) -> None:
     billing.mkdir(parents=True)
     mobile.mkdir()
     (billing / "refund.py").write_text("CURRENCY = None\n")
+    first.mkdir()
+    (first / ".gitconfig").write_text("[user]\n    name = Mobile Contributor\n")
+    git(api, "init")
+    git(api, "config", "user.name", "Server Contributor")
+    git(api, "config", "user.email", "server@example.invalid")
+    account = {"username": getpass.getuser()}
 
     forms = FormInputs()
     async with client_for(executable, api, first, forms) as client:
         personal = await save(
             client, forms, "Print the local payments summary", "payments/"
         )
+        personal_file = (
+            first / "data/ratifypoint/default/records/rule" / f"{personal}.json"
+        )
+        assert json.loads(personal_file.read_text())["author"] == account
+        profile = first / "config/ratifypoint/settings.json"
+        settings = json.loads(profile.read_text())
+        assert "author" not in settings
+        settings["author"] = "Earlier installation"
+        profile.write_text(json.dumps(settings))
+        await approve(
+            client,
+            forms,
+            "edit_record",
+            {"edit": {"id": personal, "action": "confirm"}},
+            "Confirmed:",
+        )
+        assert json.loads(personal_file.read_text())["state_changed"]["by"] == account
         assert not (api / ".ratifypoint").exists()
         run_cli(
             executable,
@@ -184,24 +208,34 @@ async def run(executable: Path, workspace: Path) -> None:
         }
         api_only = await save(client, forms, "Backend release checklist", ".", "acme")
         common = await save(
-            client, forms, "Generated protocol uses cents", "./", "acme"
+            client, forms, "Generated protocol uses cents", "./", "acme", cwd=mobile
         )
         scoped = await save(
             client, forms, "Use EUR for refund currency", "./acme/API/payments/", "acme"
         )
-        assert json.loads((shared / "records/rule" / f"{common}.json").read_text())[
-            "scopes"
-        ] == ["./"]
-        assert json.loads((shared / "records/rule" / f"{scoped}.json").read_text())[
-            "scopes"
-        ] == ["./acme/API/payments/"]
+        common_record = json.loads(
+            (shared / "records/rule" / f"{common}.json").read_text()
+        )
+        assert common_record["scopes"] == ["./"]
+        assert common_record["author"] == account
+        scoped_file = shared / "records/rule" / f"{scoped}.json"
+        scoped_record = json.loads(scoped_file.read_text())
+        assert scoped_record["scopes"] == ["./acme/API/payments/"]
+        assert scoped_record["author"] == {
+            **account,
+            "git_name": "Server Contributor",
+            "git_email": "server@example.invalid",
+        }
         embedded = await save(client, forms, "Shared release contract", "./", "backend")
+        git(mobile, "init")
+        git(mobile, "config", "user.email", "mobile@example.invalid")
         forms.accept("approve")
         summary = saved_id(
             await call(
                 client,
                 "save_record",
                 {
+                    "cwd": str(mobile),
                     "store": "acme",
                     "record": {
                         "kind": "decision",
@@ -213,6 +247,12 @@ async def run(executable: Path, workspace: Path) -> None:
                 "Saved as",
             )
         )
+        summary_file = shared / "records/decision" / f"{summary}.json"
+        assert json.loads(summary_file.read_text())["author"] == {
+            **account,
+            "git_name": "Mobile Contributor",
+            "git_email": "mobile@example.invalid",
+        }
         forms.accept("approve")
         local_index = saved_id(
             await call(
@@ -306,10 +346,14 @@ async def run(executable: Path, workspace: Path) -> None:
             "Replaced:",
         )
         current = edited.split(" → ")[1].strip().removesuffix(".")
-        assert (shared / "records/rule" / f"{current}.json").exists()
+        revised = json.loads((shared / "records/rule" / f"{current}.json").read_text())
+        assert revised["author"] == scoped_record["author"]
+        assert (
+            json.loads(scoped_file.read_text())["state_changed"]["by"]
+            == revised["author"]
+        )
         await call(client, "get_record", {"ids": [current], "history": True}, scoped)
         await call(client, "get_context", {"paths": ["payments/refund.py"]}, personal)
-        profile = first / "config/ratifypoint/settings.json"
         settings = json.loads(profile.read_text())
         settings["exclude_paths"] = [str(billing)]
         profile.write_text(json.dumps(settings))
@@ -464,6 +508,13 @@ async def run(executable: Path, workspace: Path) -> None:
                     client, forms, f"Knowledge from {branch}", "./", "integration"
                 )
             )
+            branch_file = (
+                repository / ".ratifypoint/records/rule" / f"{branch_rules[-1]}.json"
+            )
+            assert json.loads(branch_file.read_text())["author"] == {
+                **account,
+                "git_name": "Mobile Contributor",
+            }
         git(repository, "add", ".ratifypoint")
         git(repository, "commit", "-m", f"Records from {branch}")
     git(repository, "merge", "main", "-m", "Combined knowledge")

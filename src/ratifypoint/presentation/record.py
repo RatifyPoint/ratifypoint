@@ -47,8 +47,10 @@ def record_text(
     if history:
         lines.append("history:")
         for version in _versions(record, by_id):
+            author = version["author"]
+            name = author.get("git_name") or author.get("username") or author["name"]
             lines.append(
-                f"- {version['created_at'][:10]} {version['author']['name']} "
+                f"- {version['created_at'][:10]} {name} "
                 f"[{version['id']}] {lifecycle.states[version['id']]}: "
                 f"{version['statement']}"
             )

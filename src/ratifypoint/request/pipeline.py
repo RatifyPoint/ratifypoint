@@ -10,6 +10,7 @@ from ..integrations import InstallError
 from ..logging import LogCollector, Source
 from ..logging.output import LogConfigurationError
 from ..storage import SettingsError
+from ..storage.author import Author
 from . import CommandError, ConfirmationError
 from .context import Ask, RequestContext
 from .parameters import IntegrationParams, StoreSelection
@@ -44,22 +45,24 @@ class RequestPipeline:
         home: Path | None = None,
         ask: Ask | None = None,
     ) -> R:
-        """Prepare the workspace once. Integration setup needs no project."""
+        """Capture the caller once and prepare the workspace for project operations."""
         log = self.log
         log.operation = operation.__name__
         if cwd is None:
             cwd = Path.cwd()
         if not cwd.is_absolute() or not cwd.is_dir():
             raise CommandError(f"Expected an absolute working directory, got {cwd!r}")
+        cwd = cwd.resolve()
         ctx = RequestContext(
-            log.request_id,
-            log.source,
-            log.operation,
-            log.client,
-            cwd.resolve(),
-            home or Path.home(),
-            params,
-            ask,
+            request_id=log.request_id,
+            source=log.source,
+            operation=log.operation,
+            client=log.client,
+            cwd=cwd,
+            home=home or Path.home(),
+            author=Author.resolve(cwd),
+            params=params,
+            ask=ask,
         )
         log.debug("Parameters validated")
         if isinstance(params, StoreSelection):

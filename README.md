@@ -15,7 +15,7 @@ The illustration shows an earlier session. New record IDs start with the store n
 
 ## Quick start
 
-> **Upgrading from 2026.12.0 or earlier?** This release changes the project settings and record format. Read the [upgrade guide](https://github.com/RatifyPoint/ratifypoint/blob/main/docs/installation.md#existing-projects) before installing. Existing projects need a separate migration.
+> **Upgrading?** Version 2026.12.2 reads existing 2026.12.1 records. Upgrade everyone who shares a store before writing new records. Earlier clients cannot read the new author fields. Projects on 2026.12.0 or earlier still need a separate migration. Read the [upgrade guide](https://github.com/RatifyPoint/ratifypoint/blob/main/docs/installation.md#existing-projects) before installing.
 
 You'll need Python 3.11 or newer, uv, and either Codex CLI or Claude Code. The native client workflow has been exercised on Linux. [Install uv](https://docs.astral.sh/uv/getting-started/installation/) · [Get Codex CLI](https://developers.openai.com/codex/cli/) · [Get Claude Code](https://code.claude.com/docs/en/quickstart)
 
