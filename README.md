@@ -1,6 +1,6 @@
 # RatifyPoint
 
-Give Codex CLI and Claude Code the project rules you want them to remember. Review each proposed record before it is saved. A fresh session in the same Git project can retrieve the rule you approved.
+Give Codex CLI and Claude Code the project rules you want them to remember. Review each proposed record before it is saved. A fresh session in the same folder can retrieve the rule you approved.
 
 [PyPI](https://pypi.org/project/ratifypoint/) · [CI](https://github.com/RatifyPoint/ratifypoint/actions/workflows/ci.yml) · [Apache 2.0](https://github.com/RatifyPoint/ratifypoint/blob/main/LICENSE)
 
@@ -11,11 +11,13 @@ Give Codex CLI and Claude Code the project rules you want them to remember. Revi
   <img src="https://raw.githubusercontent.com/RatifyPoint/ratifypoint/main/docs/images/first-rule.png" alt="The user approves storing monetary amounts as integer cents for the whole project. A fresh session retrieves rule-store-amounts-in-cents-r2h3 with the same wording.">
 </picture>
 
-The illustration uses the confirmation text and record ID from a real MCP session. Your client renders the dialog, and your saved rule gets its own ID.
+The illustration shows an earlier session. New record IDs start with the store name, for example `default~rule-store-amounts-in-cents-r2h3`. Your client renders the dialog and RatifyPoint assigns the ID.
 
 ## Quick start
 
-You'll need Git, Python 3.11 or newer, uv, and either Codex CLI or Claude Code. The native client workflow has been exercised on Linux. [Install uv](https://docs.astral.sh/uv/getting-started/installation/) · [Get Codex CLI](https://developers.openai.com/codex/cli/) · [Get Claude Code](https://code.claude.com/docs/en/quickstart)
+> **Upgrading from 2026.12.0 or earlier?** This release changes the project settings and record format. Read the [upgrade guide](https://github.com/RatifyPoint/ratifypoint/blob/main/docs/installation.md#existing-projects) before installing. Existing projects need a separate migration.
+
+You'll need Python 3.11 or newer, uv, and either Codex CLI or Claude Code. The native client workflow has been exercised on Linux. [Install uv](https://docs.astral.sh/uv/getting-started/installation/) · [Get Codex CLI](https://developers.openai.com/codex/cli/) · [Get Claude Code](https://code.claude.com/docs/en/quickstart)
 
 **1. Install the tool in your terminal.** One installation works for both clients.
 
@@ -23,24 +25,24 @@ You'll need Git, Python 3.11 or newer, uv, and either Codex CLI or Claude Code. 
 uv tool install ratifypoint
 ```
 
-**2. Connect the client you use.** Run its command, then open a fresh session **inside the Git project whose rules you want to save**.
+**2. Connect the client you use.** Run its command, then open a fresh session **in the folder where you want to work**.
 
 | Client | Terminal command | In the client |
 | --- | --- | --- |
-| Codex CLI | `ratifypoint install codex` | Start `codex`, open `/hooks`, review the RatifyPoint hooks and trust them. Allow MCP confirmation dialogs for setup and saving. |
+| Codex CLI | `ratifypoint install codex` | Start `codex`, open `/hooks`, review the RatifyPoint hooks and trust them. Allow MCP confirmation dialogs for saving and editing. |
 | Claude Code | `ratifypoint install claude-code` | Start `claude`. The plugin loads the tools and delivers project context at session start. |
 
-**3. Set up the project in chat.** Ask **“Set up RatifyPoint for this project.”** Choose **Local** to try it on your machine, or **Shared** if you want to commit records for your team. In the language dialog, **English** completes setup. **Other** opens a text field for the language name. Before saving, make sure Git has the name and email you want in the record. [Check the Git author](https://github.com/RatifyPoint/ratifypoint/blob/main/docs/installation.md#git-author)
+**3. Choose where to save.** Connecting your client creates a personal store called `default`. You can use it immediately, including outside Git. For a rule that travels with the project, [create a team store](#share-records-with-your-team) first.
 
-**4. Try the two-session example.** Send this request in the first session.
+**4. Try the two-session example.** In the first session, ask the agent to save a rule in your personal store.
 
-> Save a project-wide rule in RatifyPoint: store monetary amounts as integer cents.
+> In RatifyPoint, save this rule to the default store for the current project only (scope `.`). Store monetary amounts as integer cents.
 
-Review the wording and scope. Choose **Yes** to save it and get the record ID, **Change** to request a correction, or **Skip** to leave it unsaved. After saving, open a fresh session in the same repository with either connected client. Ask it to retrieve the rule.
+Review the wording and scope. Choose **Yes** to save it and get the record ID, **Change** to request a correction, or **Skip** to leave it unsaved. After saving, open a fresh session in the same folder with either connected client. Ask it to retrieve the rule.
 
 > Which unit does this project use for monetary amounts? Show me the saved rule and its ID.
 
-Look for *integer cents* and the ID returned in the first session. To inspect the stored record yourself, run `ratifypoint show` in the project.
+Look for *integer cents* and the ID returned in the first session. To see the startup context from a terminal, run `ratifypoint get_context` in that folder.
 
 ## Use it in your project
 
@@ -50,16 +52,22 @@ Look for *integer cents* and the ID returned in the first session. To inspect th
 | Limit a rule to a folder | “In RatifyPoint, save this rule for the `docs/` folder: give each guide a worked example.” Substitute a folder that exists in your checkout. |
 | See where a rule applies | “Show me the RatifyPoint records that apply to this file.” Give the agent the path to an existing file inside the folder you chose. |
 | Change a rule | “Update our documentation rule to require a worked example only for tutorials. Show me the proposed change.” |
-| Review old knowledge | “Run a RatifyPoint cleanup and walk me through what needs a decision.” |
+| Review old knowledge | “Find our rules for this folder and flag any that conflict or need review.” |
 
 Changes require confirmation and preserve the earlier record. Alongside rules and decisions, you can keep procedures, facts, risks, open questions and profiles of project resources.
 
 ## Share records with your team
 
-| Storage | Where records live | What a colleague gets |
-| --- | --- | --- |
-| **Local** | In `.ratifypoint/` in the main worktree. Git excludes new local records. | Records stay on this machine. |
-| **Shared** | In `.ratifypoint/` in the current worktree. | Commit `.ratifypoint/settings.json` and `.ratifypoint/records/`. A colleague who has connected their client gets the records after pulling the branch. |
+Run these commands at the project root to create an embedded store named `orders` and see which stores are active.
+
+```sh
+ratifypoint store create orders --project shop/orders --language English
+ratifypoint store list
+```
+
+Ask the agent to save shared rules in **orders**. Review and commit the project's `.ratifypoint/settings.json` and `.ratifypoint/records/` with your code. A teammate's client discovers the embedded store in that checkout. Each person keeps their own `default` store.
+
+Choose `.` to limit a rule to the current project or `./` to share it across every project using the selected store. For a single folder use a path such as `payments/`. To see the rules that apply there, run `ratifypoint get_context payments/`. A session or subagent receives startup context automatically through the installed hooks.
 
 ## Guides
 

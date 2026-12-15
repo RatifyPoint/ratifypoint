@@ -1,6 +1,8 @@
 # Integrations
 
-The RatifyPoint plugin for Claude Code and Codex. Each client has its own local marketplace in `~/.ratifypoint/integrations/<client>/` with the MCP server and the start hook; it is installed and removed with the client's own commands.
+The RatifyPoint plugin for Claude Code and Codex. Each client has its own local marketplace in `$XDG_DATA_HOME/ratifypoint/integrations/<client>/` with the MCP server and the start hook; it is installed and removed with the client's own commands.
+
+The [application operations](../../../docs/ARCHITECTURE.md) for installation and removal use the selected client and user home without opening a project workspace.
 
 ## Inputs and outputs
 

@@ -1,7 +1,7 @@
 """The MCP server: tools, windows of elicitation and errors."""
 
 import json
-from collections.abc import Callable
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -13,30 +13,34 @@ from mcp.server.runner import serve_loop
 from mcp.server.stdio import stdio_server
 from mcp.shared.exceptions import MCPError
 
-from .. import __version__
-from ..commands import (
-    Answer,
-    Cleaner,
-    CommandError,
-    Editor,
-    Initializer,
-    Saver,
-    Session,
-    Window,
+from ... import __version__, application
+from ...model.form import KINDS, STATES
+from ...model.json import JSONValue, json_value
+from ...presentation import errors_text
+from ...request import CommandError, ConfirmationError
+from ...request.context import Answer, Window
+from ...request.parameters import (
+    MAX_PATHS,
+    MAX_RECORDS,
+    EditRecordParams,
+    GetContextParams,
+    GetRecordFormParams,
+    GetRecordParams,
+    SaveRecordParams,
+    SearchRecordsParams,
 )
-from ..model.form import KINDS, STATES
-from ..presentation import errors_text
-from ..storage import NotInRepositoryError
+from ...request.pipeline import EXPECTED_ERRORS, RequestPipeline
 from .texts import DESCRIPTIONS, INSTRUCTIONS
 
 TEXTS = {"type": "array", "items": {"type": "string"}}
 SCHEMAS: dict[str, dict[str, Any]] = {
-    "get_project_context": {
+    "get_context": {
         "properties": {
             "paths": {
                 **TEXTS,
                 "description": (
-                    "Up to 10 project paths; prefer paths relative to the repository "
+                    f"Up to {MAX_PATHS} project paths; prefer paths relative to "
+                    "the project "
                     "root. End folder paths with /. Omit or pass [] for start "
                     "context. A folder request does not list its subtree."
                 ),
@@ -48,7 +52,8 @@ SCHEMAS: dict[str, dict[str, Any]] = {
             "ids": {
                 **TEXTS,
                 "description": (
-                    "Required list of 1–20 record ids from context or search results."
+                    f"Required list of 1–{MAX_RECORDS} record ids "
+                    "from context or search results."
                 ),
             },
             "details": {
@@ -167,9 +172,23 @@ SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["edit"],
     },
-    "init_project": {"properties": {}},
-    "clean_memory": {"properties": {}},
 }
+for tool in (
+    "save_record",
+    "edit_record",
+    "get_record_form",
+    "search_records",
+    "get_record",
+):
+    SCHEMAS[tool]["properties"]["store"] = {
+        "type": "string",
+        "description": "Store name",
+    }
+for schema in SCHEMAS.values():
+    schema["properties"]["cwd"] = {
+        "type": "string",
+        "description": "Absolute client working directory for this request.",
+    }
 READ_ONLY = types.ToolAnnotations(read_only_hint=True, open_world_hint=False)
 # Promises of RatifyPoint: a repeated call changes nothing more.
 CHANGES = types.ToolAnnotations(
@@ -179,14 +198,12 @@ CHANGES = types.ToolAnnotations(
     open_world_hint=False,
 )
 ANNOTATIONS = {
-    "get_project_context": READ_ONLY,
+    "get_context": READ_ONLY,
     "get_record": READ_ONLY,
     "search_records": READ_ONLY,
     "get_record_form": READ_ONLY,
     "save_record": CHANGES,
     "edit_record": CHANGES,
-    "init_project": CHANGES,
-    "clean_memory": READ_ONLY,
 }
 LABELS = {
     "approve": "Yes",
@@ -197,31 +214,61 @@ LABELS = {
     "keep_existing": "Keep existing",
     "keep": "Keep",
     "delete": "Delete",
-    "local": "Local: only on this computer",
-    "shared": "Shared: in Git with the project",
-    "english": "English",
 }
-NOT_IN_GIT = (
-    "RatifyPoint needs a Git repository: the server started in {start}, which is "
-    "not inside one. Fix: configure the RatifyPoint MCP server at the project level "
-    "so it starts in the project folder, or run git init there."
-)
-
 Context = ServerRequestContext[Any]
 
 
+class Arguments:
+    """Narrow the untyped tool arguments supplied by the low-level MCP server."""
+
+    def __init__(self, tool: str, raw: Mapping[str, object]) -> None:
+        allowed = SCHEMAS[tool]["properties"]
+        errors = [
+            f"{key}: unknown argument. Fix: use {', '.join(allowed)}."
+            for key in raw
+            if key not in allowed
+        ]
+        if errors:
+            raise CommandError(errors_text(errors))
+        self.raw = raw
+
+    def text(self, key: str, default: str = "") -> str:
+        value = self.raw.get(key, default)
+        if not isinstance(value, str):
+            raise CommandError(f"{key}: expected a string.")
+        return value
+
+    def strings(self, key: str) -> tuple[str, ...]:
+        entries = self.raw.get(key, [])
+        if not isinstance(entries, list) or not all(
+            isinstance(entry, str) for entry in entries
+        ):
+            raise CommandError(f"{key}: expected an array of strings.")
+        return tuple(entries)
+
+    def flag(self, key: str) -> bool:
+        value = self.raw.get(key, False)
+        if not isinstance(value, bool):
+            raise CommandError(f"{key}: expected a boolean.")
+        return value
+
+    def proposal(self, key: str) -> dict[str, JSONValue]:
+        try:
+            proposal = json_value(self.raw.get(key), key)
+        except ValueError as error:
+            raise CommandError(str(error)) from error
+        if not isinstance(proposal, dict):
+            raise CommandError(f"{key}: expected one JSON object.")
+        return proposal
+
+
 class Adapter:
-    """The commands of one server process and the request whose windows they
-    show. Calls run one at a time to keep each confirmation with its operation."""
+    """Serialize tool calls while binding each confirmation to its own MCP request."""
 
     def __init__(self, start: Path, home: Path) -> None:
         self.start = start
         self.home = home
         self.lock = anyio.Lock()
-        self.request: Context | None = None
-        self.commands: dict[
-            str, Callable[[dict[str, Any]], str | dict[str, object]]
-        ] = {}
 
     async def list_tools(
         self, ctx: Context, params: types.PaginatedRequestParams | None
@@ -230,7 +277,7 @@ class Adapter:
         for name, description in DESCRIPTIONS.items():
             meta = None
             # Loaded at once in Claude Code, without a tool search.
-            if name == "get_project_context":
+            if name == "get_context":
                 meta = {"anthropic/alwaysLoad": True}
             schema = {"type": "object", **SCHEMAS[name]}
             tools.append(
@@ -247,80 +294,84 @@ class Adapter:
     async def call_tool(
         self, ctx: Context, params: types.CallToolRequestParams
     ) -> types.CallToolResult:
-        async with self.lock:
-            self.request = ctx
-            try:
-                text = await anyio.to_thread.run_sync(self._call, params)
-            except CommandError as error:
-                return _result(str(error), True)
-            except Exception as error:
-                internal = (
-                    f"Internal error: {type(error).__name__}: {error}. "
-                    "This is a RatifyPoint bug; tell the user.\n"
-                )
-                return _result(internal, True)
-            return _result(text, False)
-
-    def _call(self, params: types.CallToolRequestParams) -> str | dict[str, object]:
-        # The low-level server of the SDK does not check tool names.
-        if params.name not in DESCRIPTIONS:
-            raise CommandError(f"Unknown tool: {params.name}.\n")
-        arguments = params.arguments or {}
-        # Nor arguments: one the tool does not have would be ignored silently.
-        allowed = list(SCHEMAS[params.name]["properties"])
-        known = ", ".join(allowed) or "no arguments"
-        errors = []
-        for name in arguments:
-            if name not in allowed:
-                errors.append(f"{name}: unknown argument. Fix: use {known}.")
-        if errors:
-            raise CommandError(errors_text(errors))
-        if not self.commands:
-            self._start()
-        return self.commands[params.name](arguments)
-
-    def _start(self) -> None:
-        """The session and the commands, on the first call made inside Git."""
-        client = None
-        assert self.request is not None
-        client_params = self.request.session.client_params
-        if client_params is not None:
-            client = client_params.client_info.name
+        client_params = ctx.session.client_params
+        client = client_params.client_info.name if client_params else None
         try:
-            session = Session(self.start, self.home, client, self.ask)
-        except NotInRepositoryError as error:
-            raise CommandError(NOT_IN_GIT.format(start=self.start) + "\n") from error
-        saver = Saver(session)
-        editor = Editor(session)
-        initializer = Initializer(session)
-        cleaner = Cleaner(session)
-        self.commands = {
-            "get_project_context": lambda a: session.project_context(
-                a.get("paths") or []
-            ),
-            "get_record": lambda a: session.record(
-                a.get("ids") or [],
-                bool(a.get("details")),
-                bool(a.get("history")),
-                a.get("fields"),
-            ),
-            "search_records": lambda a: session.search(
-                a.get("query") or "", a.get("kinds") or [], a.get("states") or []
-            ),
-            "get_record_form": lambda a: session.form(a.get("kinds") or []),
-            "save_record": lambda a: saver.save(a.get("record")),
-            "edit_record": lambda a: editor.edit(a.get("edit")),
-            "init_project": lambda a: initializer.init(),
-            "clean_memory": lambda a: cleaner.clean(),
-        }
+            with RequestPipeline("mcp", client) as call:
+                async with self.lock:
+                    body = await anyio.to_thread.run_sync(self._call, call, ctx, params)
+                return _result(body, False)
+        except EXPECTED_ERRORS as error:
+            return _result(str(error), True)
+        except Exception as error:
+            internal = (
+                f"Internal error: {type(error).__name__}: {error}. "
+                "This is a RatifyPoint bug; tell the user.\n"
+            )
+            return _result(internal, True)
 
-    def ask(self, window: Window) -> Answer | None:
-        """A window of elicitation, from the command's thread."""
-        assert self.request is not None
-        capabilities = self.request.session.client_capabilities
-        if capabilities is None or capabilities.elicitation is None:
-            return None
-        return anyio.from_thread.run(_elicit, self.request, window)
+    def _call(
+        self,
+        call: RequestPipeline,
+        request: Context,
+        params: types.CallToolRequestParams,
+    ) -> str | dict[str, object]:
+        raw = params.arguments or {}
+        call.log.parameters(argument_count=len(raw))
+        name = params.name
+        if name not in SCHEMAS:
+            raise CommandError(f"Unknown tool: {name}.\n")
+        call.log.operation = name
+        args = Arguments(name, raw)
+        cwd = Path(args.text("cwd", str(self.start)))
+        if name == "get_context":
+            delivery = call.run(
+                application.get_context,
+                GetContextParams(args.strings("paths")),
+                cwd=cwd,
+                home=self.home,
+            )
+            return delivery.text
+
+        store = args.text("store") if "store" in raw else None
+        if name == "get_record":
+            selection = GetRecordParams(
+                args.strings("ids"),
+                details=args.flag("details"),
+                history=args.flag("history"),
+                fields=args.strings("fields") if "fields" in raw else None,
+                store=store,
+            )
+            return call.run(application.get_record, selection, cwd=cwd, home=self.home)
+        if name == "search_records":
+            search = SearchRecordsParams(
+                args.text("query"),
+                args.strings("kinds"),
+                args.strings("states"),
+                store=store,
+            )
+            return call.run(application.search_records, search, cwd=cwd, home=self.home)
+        if name == "get_record_form":
+            forms = GetRecordFormParams(args.strings("kinds"), store=store)
+            return call.run(application.get_record_form, forms, cwd=cwd, home=self.home)
+
+        def ask(window: Window) -> Answer | None:
+            capabilities = request.session.client_capabilities
+            if capabilities is None or capabilities.elicitation is None:
+                return None
+            return anyio.from_thread.run(_elicit, request, window)
+
+        if name == "save_record":
+            proposal = SaveRecordParams(args.proposal("record"), store=store)
+            return call.run(
+                application.save_record, proposal, cwd=cwd, home=self.home, ask=ask
+            )
+        if name == "edit_record":
+            edit = EditRecordParams(args.proposal("edit"), store=store)
+            return call.run(
+                application.edit_record, edit, cwd=cwd, home=self.home, ask=ask
+            )
+        raise AssertionError(f"Unhandled tool {name}")
 
 
 async def _elicit(request: Context, window: Window) -> Answer | None:
@@ -332,10 +383,11 @@ async def _elicit(request: Context, window: Window) -> Answer | None:
             window.text, _schema(window), request.request_id
         )
     except MCPError as error:
-        raise CommandError(
+        raise ConfirmationError(
             f"Not applied: {window.text.splitlines()[0].rstrip('.')}. "
             "The MCP confirmation request failed; no approval was received. "
-            "Check the client elicitation settings before trying again.\n"
+            "Check the client elicitation settings before trying again.\n",
+            "confirmation_failed",
         ) from error
     # Clients can decline automatically without showing the question to anyone.
     if result.action == "decline":

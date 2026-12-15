@@ -1,15 +1,12 @@
 """Writing records: a new record and a new version of one (shared by save and edit)."""
 
-import subprocess
 from datetime import UTC, date, datetime
-from pathlib import Path
-from typing import Any
 
 from ..knowledge import Lifecycle, knowledge_hash
 from ..knowledge.related import related_snapshot
 from ..model import new_id, normalized
 from ..model.form import Record
-from ..storage import Project, read_records, write_record
+from ..storage import Store, write_record
 from ..storage.files import write_records
 
 
@@ -17,25 +14,21 @@ def now() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def author(root: Path) -> dict[str, str]:
-    """The author from the user's Git settings."""
-    return {"name": _config(root, "user.name"), "email": _config(root, "user.email")}
-
-
 def create(
-    project: Project,
+    store: Store,
+    author: str,
+    records: list[Record],
     record: Record,
     producer: str | None,
     confirmation: str,
     replaces: list[Record] | None = None,
-) -> dict[str, Any]:
+) -> Record:
     """Store a new record: id, author, time and the fingerprint of the knowledge
     are set here."""
-    records, _ = read_records(project, project.records)
-    taken = {saved["id"] for saved in records}
-    saved: dict[str, Any] = normalized(record)
-    saved["id"] = new_id(saved["kind"], saved["title"], taken)
-    saved["author"] = author(project.root)
+    taken = {saved["id"].partition("~")[2] for saved in records}
+    saved = normalized(record)
+    saved["id"] = store.name + "~" + new_id(record["kind"], record["title"], taken)
+    saved["author"] = {"name": author}
     saved["producer"] = producer
     saved["confirmation"] = confirmation
     saved["created_at"] = now()
@@ -62,14 +55,15 @@ def create(
             }
             for previous in replaces
         ]
-        write_records(project, [saved, *retired])
+        write_records(store, [saved, *retired])
     else:
-        write_record(project.records, saved)
+        write_record(store.records, saved)
     return saved
 
 
 def retire(
-    project: Project,
+    store: Store,
+    author: str,
     old: Record,
     state: str,
     confirmation: str,
@@ -83,18 +77,9 @@ def retire(
         "replaced_by": replaced_by,
         "answered_by": answered_by,
         "state_changed": {
-            "by": author(project.root),
+            "by": {"name": author},
             "at": now(),
             "confirmation": confirmation,
         },
     }
-    write_record(project.records, changed)
-
-
-def _config(root: Path, key: str) -> str:
-    done = subprocess.run(
-        ["git", "-C", str(root), "config", "--get", key],
-        capture_output=True,
-        text=True,
-    )
-    return done.stdout.strip()
+    write_record(store.records, changed)

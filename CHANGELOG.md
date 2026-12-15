@@ -1,5 +1,13 @@
 # Public releases
 
+## 2026.12.1 · 2026-12-15
+
+- **Breaking change for existing projects.** Record format 4 and portable project settings require a separate migration. [Back up your records before upgrading](docs/installation.md#existing-projects).
+- Use the built-in personal store in any folder. Create, connect, update and disconnect shared stores with `ratifypoint store`.
+- Retrieve the same context with `get_context` through MCP and the CLI. Startup hooks show how many entries each active store delivered.
+- Confirmed writes recheck the target store, Git revision and current records before saving.
+- Enable optional JSON diagnostics on stderr with `RATIFYPOINT_LOG_OUTPUT=stderr`. Logging is off by default.
+
 ## 2026.12.0 · December 6, 2026
 
 - Selecting English during setup completes the language step. Choosing Other opens a text field for the language name.

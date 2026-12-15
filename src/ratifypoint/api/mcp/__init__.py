@@ -1,4 +1,4 @@
-"""The MCP adapter: the eight tools over the commands."""
+"""MCP tools and direct user confirmation over stdio."""
 
 from .server import create_server, serve
 

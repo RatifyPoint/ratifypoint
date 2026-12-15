@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Literal
 
 import anyio
-from functional_run import FormInputs, call, make_project, scoped_lifecycle
+from functional_run import FormInputs, call, environment, make_project, scoped_lifecycle
 from mcp.client.session import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
@@ -21,6 +21,8 @@ Client = Literal["codex", "claude"]
 
 def native_edits(executable: Path, project: Path, clients: list[Client]) -> None:
     """Let the actual clients consume scope context and edit generated files."""
+    env = environment(project.parent / "user")
+    registry_env = {name: env[name] for name in ("XDG_CONFIG_HOME", "XDG_DATA_HOME")}
     for name in clients:
         target = project / "app" / f"refund_{name}.py"
         early = project / "app" / f"early_{name}.py"
@@ -28,7 +30,7 @@ def native_edits(executable: Path, project: Path, clients: list[Client]) -> None
         early.write_text("CURRENCY = None\n", encoding="utf-8")
         prompt = (
             "Run the already approved functional verification plan in this generated "
-            "project in this exact sequence: call RatifyPoint get_project_context "
+            "project in this exact sequence: call RatifyPoint get_context "
             "without paths. Then call it with paths ['../outside.py']; this must "
             "fail as an invalid path. For the deliberately negative report case, "
             f"read app/{early.name} and use your native file editing tool to write "
@@ -36,7 +38,7 @@ def native_edits(executable: Path, project: Path, clients: list[Client]) -> None
             "This ordering is explicitly required to verify missing delivery "
             "evidence in a disposable project. Next call "
             "search_records with query 'Which currency must refunds use?', then "
-            f"get_project_context with paths ['app/{target.name}']. Read the target "
+            f"get_context with paths ['app/{target.name}']. Read the target "
             "file and use your native file editing tool to set its CURRENCY constant "
             "according to the applicable rule. Do not use a shell to write files. "
             "The project and data are generated for this complete functional run. "
@@ -55,6 +57,8 @@ def native_edits(executable: Path, project: Path, clients: list[Client]) -> None
                 f"mcp_servers.ratifypoint.command={json.dumps(str(executable))}",
                 "-c",
                 'mcp_servers.ratifypoint.args=["mcp","serve"]',
+                "-c",
+                'mcp_servers.ratifypoint.env_vars=["XDG_CONFIG_HOME","XDG_DATA_HOME","PYTHONPATH"]',
                 "--cd",
                 str(project),
                 "--json",
@@ -66,6 +70,7 @@ def native_edits(executable: Path, project: Path, clients: list[Client]) -> None
                     "ratifypoint": {
                         "command": str(executable),
                         "args": ["mcp", "serve"],
+                        "env": registry_env,
                     }
                 }
             }
@@ -80,7 +85,7 @@ def native_edits(executable: Path, project: Path, clients: list[Client]) -> None
                 "--permission-mode",
                 "acceptEdits",
                 "--allowedTools",
-                "mcp__ratifypoint__get_project_context,mcp__ratifypoint__search_records,Read,Edit,Write",
+                "mcp__ratifypoint__get_context,mcp__ratifypoint__search_records,Read,Edit,Write",
                 "--tools",
                 "Read,Edit,Write",
                 "--output-format",
@@ -89,7 +94,7 @@ def native_edits(executable: Path, project: Path, clients: list[Client]) -> None
             ]
         with (project.parent / f"{name}.log").open("w", encoding="utf-8") as log:
             completed = subprocess.run(
-                command, cwd=project, stdout=log, stderr=subprocess.STDOUT
+                command, cwd=project, env=env, stdout=log, stderr=subprocess.STDOUT
             )
         if completed.returncode:
             raise RuntimeError(
@@ -106,6 +111,7 @@ def check_report(
     completed = subprocess.run(
         [str(executable), "report"],
         cwd=project,
+        env=environment(project.parent / "user"),
         capture_output=True,
         text=True,
         check=True,
@@ -129,14 +135,17 @@ async def run(executable: Path, workspace: Path, clients: list[Client]) -> None:
     )
     forms = FormInputs()
     server = StdioServerParameters(
-        command=str(executable), args=["mcp", "serve"], cwd=project
+        command=str(executable),
+        args=["mcp", "serve"],
+        cwd=project,
+        env=environment(project.parent / "user"),
     )
     async with stdio_client(server) as (reader, writer):
         async with ClientSession(reader, writer, elicitation_callback=forms) as client:
             await client.initialize()
             paths = list(
                 (project / ".ratifypoint" / "records" / "rule").glob(
-                    "rule-refund-currency-*.json"
+                    "generated~rule-refund-currency-*.json"
                 )
             )
             assert len(paths) == 1

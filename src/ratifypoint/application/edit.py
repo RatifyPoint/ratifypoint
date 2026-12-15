@@ -6,16 +6,21 @@ from datetime import date
 
 from ..knowledge import Lifecycle, knowledge_hash
 from ..knowledge.related import related_snapshot
+from ..logging import LogCollector
 from ..model import FORM, form_errors, normalized
 from ..model.form import MAX_RELATED, Record
 from ..model.profile import profile_properties
-from ..model.scope import PATH_FIELDS, shown_scope, with_stored_paths
+from ..model.scope import PATH_FIELDS, with_stored_paths
 from ..presentation import errors_text
 from ..presentation.window import card, field_label, value_text
-from ..storage import write_record
-from .checks import author_problems, record_problems
-from .session import CommandError, Session, Window
-from .versions import author, create, now, retire
+from ..request import CommandError
+from ..request.context import RequestContext, Window
+from ..request.parameters import EditRecordParams
+from ..storage import Store, write_record
+from ..storage.files import snapshot as store_snapshot
+from .checks import record_problems
+from .confirmation import confirm, writing
+from .versions import create, now, retire
 
 ACTIONS = (
     "replace",
@@ -49,136 +54,152 @@ class Change:
         )
 
 
-class Editor:
-    """One direct confirmation per edit, with no agent-supplied approval."""
-
-    def __init__(self, session: Session) -> None:
-        self.session = session
-
-    def edit(self, proposal: object) -> str:
-        errors = author_problems(self.session)
-        if errors:
-            raise CommandError(errors_text(errors))
-        records, _ = self.session.records()
-        change = _plan(
-            self.session, proposal, {record["id"]: record for record in records}
-        )
-        if change.unchanged:
-            return (
-                f"Unchanged: {change.targets[0]['id']}; "
-                "supplied fields already match.\n"
+def edit_record(ctx: RequestContext[EditRecordParams], log: LogCollector) -> str:
+    """Confirm an exact change, then compare the locked targets before writing."""
+    proposal = ctx.params.edit
+    destination = ctx.params.store
+    log.parameters(edit_fields=len(proposal))
+    ids = proposal.get("ids", [proposal.get("id")])
+    if proposal.get("action") != "rename_area":
+        if not isinstance(ids, list) or not ids or not isinstance(ids[0], str):
+            raise CommandError("edit: supply an id from context or search.")
+        owner = ids[0].partition("~")[0]
+        if destination is not None and destination != owner:
+            raise CommandError(
+                f"Record {ids[0]} belongs to {owner}, not {destination}."
             )
-        answer = self.session.ask(_window(change))
-        if answer.option == "cancel":
-            return f"Not changed: Skip selected for {change.action}.\n"
-        if answer.option != "approve":
-            raise CommandError(f"Edit {change.action}: no approval received.\n")
-        with self.session.writing(answer):
-            records, _ = self.session.records()
-            current = {record["id"]: record for record in records}
-            for target in change.targets:
-                if current.get(target["id"]) != target:
-                    raise CommandError(
-                        f"Not changed: {target['id']} changed "
-                        "after confirmation began. "
-                        "Read it again and propose a new edit.\n"
-                    )
-            if change.related_review is not None:
-                snapshot = related_snapshot(
-                    change.targets[0], Lifecycle(records, date.today().isoformat())
+        destination = owner
+    if destination is None:
+        raise CommandError("rename_area: specify the store whose tags should change.")
+    store = ctx.store(destination)
+    records, damaged = store_snapshot(store)
+    if damaged:
+        raise CommandError(errors_text(damaged))
+    change = _plan(ctx, {record["id"]: record for record in records})
+    log.bind(records_loaded=len(records), targets=len(change.targets))
+    if change.unchanged:
+        log.result("unchanged")
+        return f"Unchanged: {change.targets[0]['id']}; supplied fields already match.\n"
+    log.info("Proposed change validated")
+    answer = confirm(ctx, log, _window(change), store)
+    if answer.option == "cancel":
+        log.result("skipped")
+        return f"Not changed: Skip selected for {change.action}.\n"
+    with writing(ctx, log, answer, store) as records:
+        current = {record["id"]: record for record in records}
+        for target in change.targets:
+            if current.get(target["id"]) != target:
+                raise CommandError(
+                    f"Not changed: {target['id']} changed "
+                    "after confirmation began. "
+                    "Read it again and propose a new edit.\n"
                 )
-                if snapshot != change.related_review:
-                    raise CommandError(
-                        "Not confirmed: related knowledge for "
-                        f"{change.targets[0]['id']} "
-                        "changed during confirmation. Review it and confirm again.\n"
-                    )
-            return self._apply(change) + "\n"
+        if _plan(ctx, current) != change:
+            raise CommandError(
+                f"Not applied: targets or related knowledge for {change.action} "
+                f"in {store.name} changed during confirmation."
+            )
+        message = _apply(ctx, change, store, records)
+        log.bind(records_changed=len(change.targets))
+        log.result("edited")
+        return message + "\n"
 
-    def _apply(self, change: Change) -> str:
-        project = self.session.project
-        fields = change.fields
-        if change.action == "replace":
-            assert change.replacement is not None
-            ids = [record["id"] for record in change.targets]
-            new = create(
-                project,
-                change.replacement,
-                self.session.client,
-                "elicitation",
-                change.targets,
-            )
-            return f"Replaced: {', '.join(ids)} → {new['id']}."
-        if change.action == "rename_area":
-            for record in change.targets:
-                areas = [
-                    fields["new_area"] if area == fields["area"] else area
-                    for area in record["areas"]
-                ]
-                self._write(record, areas=list(dict.fromkeys(areas)))
-            return (
-                f"Renamed area {fields['area']!r} to {fields['new_area']!r} "
-                f"in {len(change.targets)} records."
-            )
-        target = change.targets[0]
-        if change.action == "delete":
-            retire(project, target, "outdated", "elicitation")
-            return f"Deleted: {target['id']} is outdated and no longer delivered."
-        if change.action == "restore":
-            retire(project, target, "active", "elicitation")
-            return f"Restored: {target['id']} is delivered again."
-        if change.action == "close":
-            self._write(target, answered_by=fields["answer_id"])
-            return f"Closed: {target['id']} is answered by {fields['answer_id']}."
-        if change.action == "not_conflict":
-            marks = dict(target.get("marks") or {})
-            marks["not_conflict"] = [*marks.get("not_conflict", []), fields["other_id"]]
-            self._write(target, marks=marks)
-            return f"Not conflicting: {target['id']} and {fields['other_id']}."
-        if change.action == "link":
-            linked = {
-                **target,
-                "related": [*(target.get("related") or []), fields["other_id"]],
-            }
-            records, _ = self.session.records()
-            snapshot = related_snapshot(
-                linked, Lifecycle(records, date.today().isoformat())
-            )
-            marks = dict(target.get("marks") or {})
-            marks["related_review"] = {
-                **(marks.get("related_review") or {}),
-                fields["other_id"]: snapshot[fields["other_id"]],
-            }
-            self._write(target, related=linked["related"], marks=marks)
-            return f"Linked: {target['id']} → {fields['other_id']}."
-        assert change.related_review is not None
-        marks = {
-            **(target.get("marks") or {}),
-            "checked": now(),
-            "related_review": change.related_review,
-        }
-        self._write(target, knowledge_hash=knowledge_hash(target), marks=marks)
-        return f"Confirmed: {target['id']} is correct as it is."
 
-    def _write(self, record: Record, **changes: object) -> None:
-        """Audit service-field changes while preserving the record's knowledge."""
-        write_record(
-            self.session.project.records,
-            {
-                **record,
-                **changes,
-                "state_changed": {
-                    "by": author(self.session.project.root),
-                    "at": now(),
-                    "confirmation": "elicitation",
-                },
-            },
+def _apply(
+    ctx: RequestContext[EditRecordParams],
+    change: Change,
+    store: Store,
+    records: list[Record],
+) -> str:
+    author = ctx.workspace.author
+    fields = change.fields
+    if change.action == "replace":
+        assert change.replacement is not None
+        ids = [record["id"] for record in change.targets]
+        new = create(
+            store,
+            author,
+            records,
+            change.replacement,
+            ctx.client,
+            "elicitation",
+            change.targets,
         )
+        return f"Replaced: {', '.join(ids)} → {new['id']}."
+    if change.action == "rename_area":
+        for record in change.targets:
+            areas = [
+                fields["new_area"] if area == fields["area"] else area
+                for area in record["areas"]
+            ]
+            _write(ctx, store, record, areas=list(dict.fromkeys(areas)))
+        return (
+            f"Renamed area {fields['area']!r} to {fields['new_area']!r} "
+            f"in {len(change.targets)} records."
+        )
+    target = change.targets[0]
+    if change.action == "delete":
+        retire(store, author, target, "outdated", "elicitation")
+        return f"Deleted: {target['id']} is outdated and no longer delivered."
+    if change.action == "restore":
+        retire(store, author, target, "active", "elicitation")
+        return f"Restored: {target['id']} is delivered again."
+    if change.action == "close":
+        _write(ctx, store, target, answered_by=fields["answer_id"])
+        return f"Closed: {target['id']} is answered by {fields['answer_id']}."
+    if change.action == "not_conflict":
+        marks = dict(target.get("marks") or {})
+        marks["not_conflict"] = [*marks.get("not_conflict", []), fields["other_id"]]
+        _write(ctx, store, target, marks=marks)
+        return f"Not conflicting: {target['id']} and {fields['other_id']}."
+    if change.action == "link":
+        linked = {
+            **target,
+            "related": [*(target.get("related") or []), fields["other_id"]],
+        }
+        snapshot = related_snapshot(
+            linked, Lifecycle(records, date.today().isoformat())
+        )
+        marks = dict(target.get("marks") or {})
+        marks["related_review"] = {
+            **(marks.get("related_review") or {}),
+            fields["other_id"]: snapshot[fields["other_id"]],
+        }
+        _write(ctx, store, target, related=linked["related"], marks=marks)
+        return f"Linked: {target['id']} → {fields['other_id']}."
+    assert change.related_review is not None
+    marks = {
+        **(target.get("marks") or {}),
+        "checked": now(),
+        "related_review": change.related_review,
+    }
+    _write(ctx, store, target, knowledge_hash=knowledge_hash(target), marks=marks)
+    return f"Confirmed: {target['id']} is correct as it is."
 
 
-def _plan(session: Session, proposal: object, every: dict[str, Record]) -> Change:
-    if not isinstance(proposal, dict):
-        raise CommandError("edit: expected one edit object.\n")
+def _write(
+    ctx: RequestContext[EditRecordParams],
+    store: Store,
+    record: Record,
+    **changes: object,
+) -> None:
+    """Audit service-field changes while preserving the record's knowledge."""
+    write_record(
+        store.records,
+        {
+            **record,
+            **changes,
+            "state_changed": {
+                "by": {"name": ctx.workspace.author},
+                "at": now(),
+                "confirmation": "elicitation",
+            },
+        },
+    )
+
+
+def _plan(ctx: RequestContext[EditRecordParams], every: dict[str, Record]) -> Change:
+    proposal = ctx.params.edit
     action = proposal.get("action")
     if not isinstance(action, str) or action not in ACTIONS:
         raise CommandError(f"edit.action: expected one of {', '.join(ACTIONS)}.\n")
@@ -197,19 +218,20 @@ def _plan(session: Session, proposal: object, every: dict[str, Record]) -> Chang
             raise CommandError(f"rename_area: no record has area {old!r}.\n")
         return Change(action, targets, {"area": old, "new_area": new})
     if "ids" in proposal:
-        ids = proposal["ids"]
+        candidates = proposal["ids"]
         if action != "replace" or "id" in proposal:
             raise CommandError(
                 "edit.ids: only replace can merge records; supply ids or id.\n"
             )
-        if (
-            not isinstance(ids, list)
-            or len(ids) < 2
-            or not all(isinstance(key, str) for key in ids)
-        ):
+        if not isinstance(candidates, list) or len(candidates) < 2:
             raise CommandError(
                 "replace.ids: expected at least two distinct record ids.\n"
             )
+        ids = []
+        for key in candidates:
+            if not isinstance(key, str):
+                raise CommandError("replace.ids: expected string record ids.\n")
+            ids.append(key)
         if len(set(ids)) != len(ids):
             raise CommandError("replace.ids: record ids must be distinct.\n")
     else:
@@ -234,7 +256,7 @@ def _plan(session: Session, proposal: object, every: dict[str, Record]) -> Chang
                 f"expected {', '.join(allowed)}.\n"
             )
     if action == "replace":
-        return _replacement(session, proposal, targets, every)
+        return _replacement(ctx, targets, every)
     allowed_fields = {"id", "action"}
     if action == "close":
         allowed_fields.add("answer_id")
@@ -277,22 +299,29 @@ def _plan(session: Session, proposal: object, every: dict[str, Record]) -> Chang
 
 
 def _replacement(
-    session: Session,
-    proposal: dict[str, object],
+    ctx: RequestContext[EditRecordParams],
     targets: list[Record],
     every: dict[str, Record],
 ) -> Change:
+    proposal = ctx.params.edit
     base = targets[0]
     updates = with_stored_paths(
         {
             name: value
             for name, value in proposal.items()
             if name not in {"id", "ids", "action", "clear"}
-        }
+        },
+        ctx.project.key,
+        ctx.store(base["id"].partition("~")[0]).scope_family(ctx.project.name),
     )
-    clear = proposal.get("clear", [])
-    if not isinstance(clear, list) or not all(isinstance(name, str) for name in clear):
+    cleared = proposal.get("clear", [])
+    if not isinstance(cleared, list):
         raise CommandError("replace.clear: expected a list of field names.\n")
+    clear = []
+    for name in cleared:
+        if not isinstance(name, str):
+            raise CommandError("replace.clear: expected a list of field names.\n")
+        clear.append(name)
     if not updates and not clear and len(targets) == 1:
         raise CommandError("replace: no changed fields supplied.\n")
     kind = updates.get("kind", base["kind"])
@@ -312,7 +341,7 @@ def _replacement(
         replacement.pop(name, None)
     errors = form_errors(replacement)
     if not errors:
-        errors = record_problems(session, replacement, every)
+        errors = record_problems(ctx.project, replacement, every)
     if errors:
         raise CommandError(errors_text(errors))
     return Change("replace", targets, replacement=replacement)
@@ -364,7 +393,7 @@ def _shown(name: str, record: Record) -> str:
     if value is None or value == "" or value == []:
         return "(none)"
     if name in PATH_FIELDS:
-        return ", ".join(shown_scope(path) for path in value)
+        return ", ".join(value)
     if name == "properties":
         return json.dumps(value, ensure_ascii=False, indent=2)
     return value_text(value)
