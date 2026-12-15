@@ -111,11 +111,29 @@ warnings. Full records and history retain these warnings too.
 
 ### 1.3. Service fields
 
-Set by RatifyPoint: `id`, `author` (the name from user settings),
+RatifyPoint sets `id`, `author`,
 `producer` (the client's name), `confirmation` (`elicitation` — the user answered
 a direct MCP window), `created_at`, `state`, `replaced_by`,
 `replaces`, `answered_by`, `marks`, `state_changed` (who, when, how),
 `knowledge_hash` (the fingerprint of the knowledge) and `format_version`.
+
+**Authorship.** Each new version records its creator in `author`. An in-place
+change records the caller in `state_changed.by` and preserves the creator.
+Both use the same fields.
+
+| Field | Source | When stored |
+|---|---|---|
+| `username` | OS account running RatifyPoint | Always |
+| `git_name` | Effective Git `user.name` in the request's working tree | When set, outside `default` |
+| `git_email` | Effective Git `user.email` in the same working tree | When set, outside `default` |
+
+Two projects writing to the same store can supply different Git identities.
+The store's own checkout has no role in that choice. In `default` or outside
+a Git working tree the result is just `{"username":"alex"}`. Git settings
+describe local attribution and do not verify a GitHub account.
+Older `name` and `email` fields remain readable without migration.
+History shows the Git name when available, otherwise the OS username or the
+original name on an older record.
 
 **Id** follows `<store>~<kind>-<first words of the title>-<4 random characters>`, for example
 `default~rule-run-tests-with-make-1a2b`; a title with no Latin letters or digits gives
@@ -167,7 +185,7 @@ asks the user to resolve it (`not_conflict` removes the mark).
 
 | Path | Purpose |
 |---|---|
-| `$XDG_CONFIG_HOME/ratifypoint/settings.json` | User author, `stores` mapping names to local paths, and optional personal `exclude_paths`. |
+| `$XDG_CONFIG_HOME/ratifypoint/settings.json` | `stores` mapping names to local paths and optional personal `exclude_paths`. |
 | `$XDG_DATA_HOME/ratifypoint/default/` | Built-in personal store. |
 | `$XDG_DATA_HOME/ratifypoint/integrations/<client>/` | Installed client plugin. |
 | `<project>/.ratifypoint/settings.json` | Portable project name and optional embedded store descriptor. |
@@ -300,7 +318,7 @@ changed meanwhile, the operation stops and asks for a new proposal.
 
 ### 3.2. `save_record`
 
-Send `{"record": {"kind": "rule", ...}}`. The record must pass form, author,
+Send `{"record": {"kind": "rule", ...}}`. The record must pass form,
 store, secret, scope and link checks before a window is requested.
 Read the form first. Before creating a profile, look for the same entity and use
 `edit_record` to extend an existing profile instead.

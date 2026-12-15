@@ -8,6 +8,7 @@ from typing import Generic, TypeVar
 
 from ..logging import Source
 from ..storage import Project, Store, UserSettings
+from ..storage.author import Author
 from ..storage.project import DEFAULT
 from ..storage.workspace import Workspace
 from . import CommandError
@@ -49,6 +50,7 @@ class RequestContext(Generic[P]):
     client: str | None
     cwd: Path
     home: Path
+    author: Author
     params: P
     ask: Ask | None
 

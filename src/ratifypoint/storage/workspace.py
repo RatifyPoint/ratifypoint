@@ -13,7 +13,6 @@ class Workspace:
     stores: dict[str, Store]
     connections: dict[str, StoreConnection]
     problems: list[str]
-    author: str
     personal_scope: PersonalScope
 
     @classmethod
@@ -23,9 +22,6 @@ class Workspace:
         project = project or Project.discover(start)
         settings = user.load()
         personal_scope = user.personal_scope(settings)
-        author = settings.get("author")
-        if not isinstance(author, str) or not author.strip():
-            raise SettingsError(f"{user.settings}: expected a non-empty author")
         stores: dict[str, Store] = {}
         problems: list[str] = []
         connections = user.connections(settings)
@@ -56,4 +52,4 @@ class Workspace:
                     stores[name] = store
             except SettingsError as error:
                 problems.append(str(error))
-        return cls(project, stores, connections, problems, author, personal_scope)
+        return cls(project, stores, connections, problems, personal_scope)

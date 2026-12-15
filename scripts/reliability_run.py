@@ -241,6 +241,7 @@ async def concurrent_lifecycle(executable: Path, project: Path) -> None:
                 with anyio.fail_after(30):
                     await first.received.wait()
                     await second.received.wait()
+                git(project, "config", "user.name", "Next Contributor")
                 first.release.set()
                 second.release.set()
             (project.parent / "concurrent-responses.json").write_text(
@@ -255,6 +256,9 @@ async def concurrent_lifecycle(executable: Path, project: Path) -> None:
                 "A rejected edit created an orphan version"
             )
             current = result_text(successful[0]).split(" → ", 1)[1].split(".", 1)[0]
+            current_file = project / ".ratifypoint/records/rule" / f"{current}.json"
+            author = json.loads(current_file.read_text())["author"]
+            assert author["git_name"] == "Functional Run"
             await call(first_client, "get_context", {}, current)
             first.accept("approve")
             await call(
@@ -268,6 +272,12 @@ async def concurrent_lifecycle(executable: Path, project: Path) -> None:
                 },
                 "Confirmed:",
             )
+            confirmed = json.loads(current_file.read_text())
+            assert confirmed["author"] == author
+            assert confirmed["state_changed"]["by"] == {
+                **author,
+                "git_name": "Next Contributor",
+            }
     async with project_client(executable, project, first) as client:
         await call(
             client,
@@ -366,9 +376,14 @@ async def damaged_record_lifecycle(executable: Path, project: Path) -> None:
         (project.parent / "damaged-responses.json").write_text(
             json.dumps(failures, indent=2), encoding="utf-8"
         )
-        legacy_author = json.loads(original)
-        legacy_author["author"]["email"] = ""
-        path.write_text(json.dumps(legacy_author), encoding="utf-8")
+        legacy = json.loads(original)
+        legacy["author"] = {"name": "Earlier Contributor", "email": ""}
+        legacy["state_changed"] = {
+            "by": {"name": "Earlier Reviewer"},
+            "at": legacy["created_at"],
+            "confirmation": "elicitation",
+        }
+        path.write_text(json.dumps(legacy), encoding="utf-8")
         await call(client, "get_context", {}, damaged)
         forms.accept("approve")
         await call(
@@ -380,8 +395,18 @@ async def damaged_record_lifecycle(executable: Path, project: Path) -> None:
         final = await replace_rule(
             client, forms, damaged, "The recovered record is approved again."
         )
+        previous = json.loads(path.read_text())
+        assert previous["author"] == legacy["author"]
+        assert previous["state_changed"]["by"] == json.loads(original)["author"]
     async with project_client(executable, project, forms) as client:
-        await call(client, "get_record", {"ids": [healthy, final]}, "recovered")
+        history = await call(
+            client,
+            "get_record",
+            {"ids": [healthy, final], "history": True},
+            "recovered",
+        )
+        assert f"Earlier Contributor [{damaged}]" in result_text(history)
+        assert f"Functional Run [{final}]" in result_text(history)
     assert not failures, failures
 
 

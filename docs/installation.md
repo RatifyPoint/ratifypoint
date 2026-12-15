@@ -14,7 +14,9 @@ Run [the connection step](../README.md#quick-start) for each client you want to 
 
 ### Stores and authorship
 
-The first installation creates a personal store in `~/.local/share/ratifypoint/default/`. The initial author is your local account name. Review the `author` field in `~/.config/ratifypoint/settings.json` before sharing records. RatifyPoint honors `XDG_DATA_HOME` and `XDG_CONFIG_HOME` when set to absolute directories. Keep the user settings file local.
+The first installation creates a personal store in `~/.local/share/ratifypoint/default/`. Keep `~/.config/ratifypoint/settings.json` local. RatifyPoint honors `XDG_DATA_HOME` and `XDG_CONFIG_HOME` when set to absolute directories.
+
+Personal records contain only your OS username. In other stores, records also include the Git name and email available in the project you are working in. Check `git config user.name` and `git config user.email` in that project before sharing records. The old `author` setting is ignored. See [authorship](REFERENCE.md#13-service-fields).
 
 To use a standalone store with multiple projects, create it once. The example below selects projects with names such as `shop/orders` in their project settings.
 
@@ -49,7 +51,15 @@ Restart Codex after changing the policy. When reporting a problem, include the o
 
 ## Existing projects
 
-**2026.12.1 requires format 4.** Version 2026.12.0 used format 3 and different project settings. There is no automatic conversion. Changing the format number by hand will leave record IDs, links, scopes and verification data inconsistent.
+### From 2026.12.1
+
+Version 2026.12.2 reads existing format 4 records without migration. New records and edits use new author fields that 2026.12.1 cannot read. Close connected clients and back up your personal store, shared stores and local settings. Coordinate the upgrade with everyone who uses each store before resuming writes.
+
+To roll back, preserve a separate copy of any new work, reinstall `ratifypoint==2026.12.1` with your original package manager, restore the pre-upgrade stores and settings, then reconnect your clients. Restoring the backup excludes later changes.
+
+### From 2026.12.0 or earlier
+
+Versions 2026.12.1 and 2026.12.2 require format 4. Version 2026.12.0 used format 3 and different project settings. There is no automatic conversion. Changing the format number by hand will leave record IDs, links, scopes and verification data inconsistent.
 
 1. Before upgrading, close connected clients and back up the entire `.ratifypoint/` directory, including untracked files. For the old Local mode, check the main Git worktree. Keep the original checkout and backup intact.
 2. If you need continued access to existing history, keep using 2026.12.0 until you can migrate your records. To return to that version, use `uv tool install --force ratifypoint==2026.12.0` or `python -m pip install ratifypoint==2026.12.0` in the original environment. Reconnect each client and reopen the original checkout.

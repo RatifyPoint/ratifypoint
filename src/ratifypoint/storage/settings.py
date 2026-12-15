@@ -1,6 +1,5 @@
 """Per-user XDG configuration and store registration."""
 
-import getpass
 import os
 import re
 from collections.abc import Iterator
@@ -71,14 +70,7 @@ class UserSettings:
     def install(self) -> None:
         with self.locked():
             if not self.settings.exists():
-                write_json(
-                    self.settings,
-                    {
-                        "stores": {},
-                        "exclude_paths": [],
-                        "author": getpass.getuser(),
-                    },
-                )
+                write_json(self.settings, {"stores": {}, "exclude_paths": []})
             if not (self.personal / SETTINGS).exists():
                 write_json(self.personal / SETTINGS, {"store": DEFAULT})
             self.personal.joinpath("records").mkdir(exist_ok=True)

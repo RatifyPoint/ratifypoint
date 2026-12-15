@@ -19,20 +19,21 @@ from .scope import STORE_WIDE
 
 # A saved record: form fields plus the fields RatifyPoint sets.
 Record = Mapping[str, Any]
+DEFAULT_TEXT_LIMIT = 1000
 
 
 @dataclass(frozen=True)
 class Field:
     """One field of a record.
 
-    `type` is one of: text, line (one-line text), date, enum, texts, paths,
-    object, objects, json_object. `limit` is in chars, per item for lists.
+    `type` selects the validator in `_CHECKS`. `limit` counts characters,
+    per item for lists.
     """
 
     name: str
     type: str
     required: bool = False
-    limit: int = 1000
+    limit: int = DEFAULT_TEXT_LIMIT
     values: tuple[str, ...] = ()
     min_items: int = 0
     max_items: int | None = None
@@ -206,10 +207,6 @@ def stored_errors(record: Mapping[str, object]) -> list[str]:
         except ValueError as error:
             return [str(error)]
     errors = form_errors(knowledge)
-    author_fields = (
-        Field("name", "text", required=True),
-        Field("email", "text"),
-    )
     service = {name: record[name] for name in SERVICE_ORDER if name in record}
     service["id"] = record.get("id")
     service.pop("format_version", None)
@@ -217,7 +214,7 @@ def stored_errors(record: Mapping[str, object]) -> list[str]:
         service,
         (
             Field("id", "text", required=True),
-            Field("author", "object", required=True, fields=author_fields),
+            Field("author", "author", required=True),
             Field("producer", "text"),
             Field(
                 "confirmation", "enum", required=True, values=("agent", "elicitation")
@@ -246,7 +243,7 @@ def stored_errors(record: Mapping[str, object]) -> list[str]:
                 "state_changed",
                 "object",
                 fields=(
-                    Field("by", "object", required=True, fields=author_fields),
+                    Field("by", "author", required=True),
                     Field("at", "timestamp", required=True),
                     Field(
                         "confirmation",
@@ -397,6 +394,22 @@ def _object(field: Field, value: object, name: str) -> list[str]:
     return _object_errors(value, field.fields, f"{name}.", field.name)
 
 
+def _author(field: Field, value: object, name: str) -> list[str]:
+    if not isinstance(value, dict):
+        return [_type_error(field, name, "an object")]
+    # A historical author can coexist with a new state_changed.by on the same record.
+    fields: tuple[Field, ...]
+    if "name" in value:
+        fields = (Field("name", "text", required=True), Field("email", "text"))
+    else:
+        fields = (
+            Field("username", "text", required=True),
+            Field("git_name", "text"),
+            Field("git_email", "text"),
+        )
+    return _object_errors(value, fields, f"{name}.", field.name)
+
+
 def _objects(field: Field, value: object, name: str) -> list[str]:
     if not isinstance(value, list):
         return [_type_error(field, name, "a list of objects")]
@@ -427,6 +440,7 @@ _CHECKS: dict[str, Callable[[Field, object, str], list[str]]] = {
     "texts": _texts,
     "paths": _paths,
     "object": _object,
+    "author": _author,
     "objects": _objects,
     "json_object": _json_object,
 }

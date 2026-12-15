@@ -79,7 +79,7 @@ def save_record(ctx: RequestContext[SaveRecordParams], log: LogCollector) -> str
             return _repeat(record, duplicate)
         stored = create(
             store,
-            ctx.workspace.author,
+            ctx.author,
             saved,
             record,
             ctx.client,

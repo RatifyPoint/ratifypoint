@@ -72,7 +72,6 @@ def writing(
         if (
             current.stores.get(store.name) != store
             or current.project != ctx.project
-            or current.author != ctx.workspace.author
             or answer.checkout != store.checkout()
         ):
             raise CommandError(

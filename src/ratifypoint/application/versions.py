@@ -7,6 +7,7 @@ from ..knowledge.related import related_snapshot
 from ..model import new_id, normalized
 from ..model.form import Record
 from ..storage import Store, write_record
+from ..storage.author import Author
 from ..storage.files import write_records
 
 
@@ -16,7 +17,7 @@ def now() -> str:
 
 def create(
     store: Store,
-    author: str,
+    author: Author,
     records: list[Record],
     record: Record,
     producer: str | None,
@@ -28,7 +29,7 @@ def create(
     taken = {saved["id"].partition("~")[2] for saved in records}
     saved = normalized(record)
     saved["id"] = store.name + "~" + new_id(record["kind"], record["title"], taken)
-    saved["author"] = {"name": author}
+    saved["author"] = author.as_record(store)
     saved["producer"] = producer
     saved["confirmation"] = confirmation
     saved["created_at"] = now()
@@ -63,7 +64,7 @@ def create(
 
 def retire(
     store: Store,
-    author: str,
+    author: Author,
     old: Record,
     state: str,
     confirmation: str,
@@ -77,7 +78,7 @@ def retire(
         "replaced_by": replaced_by,
         "answered_by": answered_by,
         "state_changed": {
-            "by": {"name": author},
+            "by": author.as_record(store),
             "at": now(),
             "confirmation": confirmation,
         },

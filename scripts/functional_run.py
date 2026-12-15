@@ -5,6 +5,7 @@ are imported or replaced. Each run installs its own user configuration.
 """
 
 import argparse
+import getpass
 import json
 import os
 import re
@@ -252,6 +253,15 @@ async def lifecycle(executable: Path, project: Path) -> None:
                     "Saved as",
                 )
             )
+            rules = project / ".ratifypoint/records/rule"
+            author = {
+                "username": getpass.getuser(),
+                "git_name": "Functional Run",
+                "git_email": "functional@example.invalid",
+            }
+            assert (
+                json.loads((rules / f"{original}.json").read_text())["author"] == author
+            )
             details = forms.requests[-1].requested_schema["properties"]["answer"][
                 "description"
             ]
@@ -421,6 +431,8 @@ async def lifecycle(executable: Path, project: Path) -> None:
                     {"edit": {"id": current, "action": action}},
                     expected,
                 )
+                changed = json.loads((rules / f"{current}.json").read_text())
+                assert changed["author"] == changed["state_changed"]["by"] == author
             forms.accept("approve")
             await call(
                 client,
