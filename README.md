@@ -15,7 +15,7 @@ The illustration shows an earlier session. New record IDs start with the store n
 
 ## Quick start
 
-> **Upgrading?** Version 2026.12.2 reads existing 2026.12.1 records. Upgrade everyone who shares a store before writing new records. Earlier clients cannot read the new author fields. Projects on 2026.12.0 or earlier still need a separate migration. Read the [upgrade guide](https://github.com/RatifyPoint/ratifypoint/blob/main/docs/installation.md#existing-projects) before installing.
+> **Upgrading?** Version 2026.12.3 reads 2026.12.2 stores without migration. If you use 2026.12.1, upgrade everyone who shares a store before writing new records. Clients on 2026.12.1 cannot read the new author fields. Projects on 2026.12.0 or earlier still need a separate migration. Read the [upgrade guide](https://github.com/RatifyPoint/ratifypoint/blob/main/docs/installation.md#existing-projects) before installing.
 
 You'll need Python 3.11 or newer, uv, and either Codex CLI or Claude Code. The native client workflow has been exercised on Linux. [Install uv](https://docs.astral.sh/uv/getting-started/installation/) · [Get Codex CLI](https://developers.openai.com/codex/cli/) · [Get Claude Code](https://code.claude.com/docs/en/quickstart)
 
@@ -55,6 +55,20 @@ Look for *integer cents* and the ID returned in the first session. To see the st
 | Review old knowledge | “Find our rules for this folder and flag any that conflict or need review.” |
 
 Changes require confirmation and preserve the earlier record. Alongside rules and decisions, you can keep procedures, facts, risks, open questions and profiles of project resources.
+
+## Search a local archive
+
+Put documents in a store's `archive/` directory, such as `.ratifypoint/archive/` for an embedded store. To search notes where they already live, connect a folder on this machine.
+
+```sh
+ratifypoint archive connect "$HOME/Notes/Team" --store default --name team
+```
+
+The personal `default` store applies across projects unless excluded. For project-specific notes, use the project store shown by `ratifypoint store list`. Each teammate connects their own local copy.
+
+Ask your agent to find a meeting where the team discussed switching databases, quote the reason and show the source. To require an exact phrase, put it in double quotes. Results keep source excerpts separate from confirmed records. Reading a quotation checks that the file still matches the indexed revision.
+
+Installation includes the multilingual search model. The MCP server indexes files locally while it runs and catches up on restart. Your client can send retrieved excerpts to its model provider. See [archive formats, privacy and indexing progress](https://github.com/RatifyPoint/ratifypoint/blob/main/docs/REFERENCE.md#archive).
 
 ## Share records with your team
 

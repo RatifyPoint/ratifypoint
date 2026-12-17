@@ -51,15 +51,21 @@ Restart Codex after changing the policy. When reporting a problem, include the o
 
 ## Existing projects
 
+### From 2026.12.2
+
+Version 2026.12.3 keeps format 4 and requires no record migration. The installer downloads the multilingual model as a separate dependency (about 83 MB). The MCP server indexes supported files in each store's `archive/` folder. Review those folders before restarting clients and keep the [local index](REFERENCE.md#archive) private.
+
+Close clients and back up your stores and local settings before upgrading. To roll back, keep your source files and records, disconnect any external archives with `ratifypoint archive disconnect ALIAS --store NAME`, reinstall `ratifypoint==2026.12.2` with your original package manager and reconnect your clients. The previous version ignores archive files. You can remove the index separately while the servers are stopped.
+
 ### From 2026.12.1
 
-Version 2026.12.2 reads existing format 4 records without migration. New records and edits use new author fields that 2026.12.1 cannot read. Close connected clients and back up your personal store, shared stores and local settings. Coordinate the upgrade with everyone who uses each store before resuming writes.
+Versions 2026.12.2 and 2026.12.3 read existing format 4 records without migration. New records and edits use new author fields that 2026.12.1 cannot read. Close connected clients and back up your personal store, shared stores and local settings. Coordinate the upgrade with everyone who uses each store before resuming writes.
 
 To roll back, preserve a separate copy of any new work, reinstall `ratifypoint==2026.12.1` with your original package manager, restore the pre-upgrade stores and settings, then reconnect your clients. Restoring the backup excludes later changes.
 
 ### From 2026.12.0 or earlier
 
-Versions 2026.12.1 and 2026.12.2 require format 4. Version 2026.12.0 used format 3 and different project settings. There is no automatic conversion. Changing the format number by hand will leave record IDs, links, scopes and verification data inconsistent.
+Versions 2026.12.1 through 2026.12.3 require format 4. Version 2026.12.0 used format 3 and different project settings. There is no automatic conversion. Changing the format number by hand will leave record IDs, links, scopes and verification data inconsistent.
 
 1. Before upgrading, close connected clients and back up the entire `.ratifypoint/` directory, including untracked files. For the old Local mode, check the main Git worktree. Keep the original checkout and backup intact.
 2. If you need continued access to existing history, keep using 2026.12.0 until you can migrate your records. To return to that version, use `uv tool install --force ratifypoint==2026.12.0` or `python -m pip install ratifypoint==2026.12.0` in the original environment. Reconnect each client and reopen the original checkout.

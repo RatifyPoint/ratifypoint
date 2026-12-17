@@ -1,5 +1,11 @@
 # Public releases
 
+## 2026.12.3 · 2026-12-17
+
+- Connect local archives, search files offline across languages and verify passages against the indexed document revision.
+- Use `ratifypoint archive connect` to attach a folder. The MCP server updates its local index in the background. Use `search_records` and `get_record` for [search and passage navigation](docs/REFERENCE.md#archive).
+- Installation includes the search model. Existing 2026.12.2 stores need no migration. Review [archive privacy and rollback](docs/installation.md#existing-projects) before upgrading.
+
 ## 2026.12.2 · 2026-12-15
 
 - Capture the OS username once per request and use the active project's Git name and email when available. Personal records keep only the OS username.

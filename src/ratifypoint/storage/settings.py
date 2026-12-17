@@ -74,6 +74,7 @@ class UserSettings:
             if not (self.personal / SETTINGS).exists():
                 write_json(self.personal / SETTINGS, {"store": DEFAULT})
             self.personal.joinpath("records").mkdir(exist_ok=True)
+            (self.personal / "archive").mkdir(exist_ok=True)
 
     def load(self) -> dict[str, JSONValue]:
         """Prepare the personal store on a client’s first request."""

@@ -25,11 +25,13 @@ from ..storage.project import (
     write_json,
 )
 from ..storage.settings import StoreConnection, UserSettings
+from .archive import bindings
 
 
 def list_stores(ctx: RequestContext[None], log: LogCollector) -> dict[str, object]:
     """Return the local inventory and activation in this directory."""
     log.bind(known_stores=len(ctx.workspace.connections))
+    settings = ctx.user.load()
     stores = []
     for name, connection in ctx.workspace.connections.items():
         active = ctx.workspace.stores.get(name)
@@ -39,6 +41,7 @@ def list_stores(ctx: RequestContext[None], log: LogCollector) -> dict[str, objec
                 "path": str(connection.directory),
                 "connected": connection.connected,
                 "active": active is not None,
+                "archive_sources": bindings(settings, name),
                 **(
                     {"active_path": str(active.directory)}
                     if active and active.directory != connection.directory
@@ -197,6 +200,7 @@ def _configure(
                 raise CommandError(f"Settings changed before the update: {manifest}")
             if creating:
                 store.records.mkdir(exist_ok=True)
+                store.archive.mkdir(exist_ok=True)
             write_json(manifest, settings)
     log.result("configured")
     return f"Configured {manifest}."

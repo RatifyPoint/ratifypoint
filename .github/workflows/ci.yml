@@ -34,6 +34,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
+      model-version: ${{ steps.version.outputs.model }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -50,6 +51,22 @@ jobs:
           test "$(uv run python -c 'import ratifypoint; print(ratifypoint.__version__)')" = "$version"
           test "$(node -p 'require("./npm/package.json").version')" = "$version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          model=$(uv version --short --project packages/embeddings)
+          echo "model=$model" >> "$GITHUB_OUTPUT"
+      - name: Build the offline model wheel with reproducible ZIP timestamps
+        env:
+          SOURCE_DATE_EPOCH: "315532800"
+        run: |
+          uv build --wheel packages/embeddings --out-dir model
+          uv run twine check --strict model/*.whl
+          uv run check-wheel-contents model/*.whl
+          cd model && sha256sum *.whl > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: search-model
+          path: model/
+          compression-level: 0
+          if-no-files-found: error
       - run: uv build
       - run: uv run twine check --strict dist/*
       - run: uv run check-wheel-contents dist/*.whl
@@ -76,19 +93,62 @@ jobs:
         with:
           name: distributions
           path: dist/
-      - name: Install and exercise the release wheel
+      - uses: actions/download-artifact@v4
+        with:
+          name: search-model
+          path: model/
+      - name: Install and exercise the release wheels
         run: |
           (cd dist && sha256sum -c SHA256SUMS)
+          (cd model && sha256sum -c SHA256SUMS)
           python -m venv "$RUNNER_TEMP/installed"
-          "$RUNNER_TEMP/installed/bin/python" -m pip install dist/*.whl
+          "$RUNNER_TEMP/installed/bin/python" -m pip install dist/*.whl model/*.whl
           "$RUNNER_TEMP/installed/bin/python" scripts/functional_run.py
 
-  release:
+  publish-model:
     if: >-
       github.event_name == 'push' &&
       github.ref == 'refs/heads/main' &&
+      vars.PYPI_PUBLISH == 'true' &&
       startsWith(github.event.head_commit.message, 'Release RatifyPoint ')
     needs: [static, package, installed]
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      MODEL_VERSION: ${{ needs.package.outputs.model-version }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: search-model
+          path: dist/
+      - name: Check the release and look up the independently versioned model
+        id: model
+        env:
+          RELEASE_MESSAGE: ${{ github.event.head_commit.message }}
+          VERSION: ${{ needs.package.outputs.version }}
+        run: |
+          test "$(printf '%s\n' "$RELEASE_MESSAGE" | head -n 1)" = "Release RatifyPoint $VERSION"
+          (cd dist && sha256sum -c SHA256SUMS)
+          mv dist/SHA256SUMS "$RUNNER_TEMP/model.sha256"
+          status=$(curl -sS -o /dev/null -w '%{http_code}' "https://pypi.org/pypi/ratifypoint-embeddings/$MODEL_VERSION/json")
+          case "$status" in
+            200) echo "Model $MODEL_VERSION already exists on PyPI" ;;
+            404) echo "publish=true" >> "$GITHUB_OUTPUT" ;;
+            *) echo "PyPI lookup for model $MODEL_VERSION returned HTTP $status" >&2; exit 1 ;;
+          esac
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        if: steps.model.outputs.publish == 'true'
+      - name: Require the tested wheel on PyPI before releasing RatifyPoint
+        run: |
+          python -m pip download --no-cache-dir --no-deps --only-binary=:all: \
+            --dest published "ratifypoint-embeddings==$MODEL_VERSION"
+          cd published && sha256sum -c "$RUNNER_TEMP/model.sha256"
+
+  release:
+    needs: [package, publish-model]
     permissions:
       contents: write
     runs-on: ubuntu-latest

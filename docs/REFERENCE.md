@@ -185,7 +185,7 @@ asks the user to resolve it (`not_conflict` removes the mark).
 
 | Path | Purpose |
 |---|---|
-| `$XDG_CONFIG_HOME/ratifypoint/settings.json` | `stores` mapping names to local paths and optional personal `exclude_paths`. |
+| `$XDG_CONFIG_HOME/ratifypoint/settings.json` | `stores`, local `archive_sources` bindings by store and optional personal `exclude_paths`. |
 | `$XDG_DATA_HOME/ratifypoint/default/` | Built-in personal store. |
 | `$XDG_DATA_HOME/ratifypoint/integrations/<client>/` | Installed client plugin. |
 | `<project>/.ratifypoint/settings.json` | Portable project name and optional embedded store descriptor. |
@@ -198,6 +198,57 @@ Linux defaults are `~/.config` and `~/.local/share`. New store records use forma
 `related` and the service fields are not part of the knowledge.
 
 The user setting `exclude_paths` lists absolute directories (`~/` is accepted). The personal store is omitted for those directories and descendants. Embedded and shared stores still apply. A project marker contains `project`; an embedded store adds `store`, optional `language` and `applies_to` to that same file. Quote wildcard selectors on the command line. A store matches any listed exact project name, `family/*`, or `*`. Without selectors it remains available in its own checkout and by explicit name.
+
+### Archive
+
+`<store>/archive/` holds the current source files for that store. Create it
+if missing in an older store. Copy a file or directory there with ordinary
+filesystem tools. A connected external folder stays in place, read-only to
+RatifyPoint. The binding is local to this user and follows the named store
+across all projects using it. For instance, the command below adds
+`archive_sources.shop.team` to the user's settings.
+
+```sh
+ratifypoint archive connect "$HOME/Notes/Team" --store shop --name team
+ratifypoint store list
+ratifypoint archive disconnect team --store shop
+```
+
+An Obsidian Sync user connects the local copy on each machine. Sync continues
+to distribute changes. Disconnecting a folder revokes access in subsequent
+requests and leaves the source files in place. A connected store outside
+the current project still requires the existing explicit store selection.
+
+While an MCP server is running, one local writer per folder reconciles
+files at startup, observes changes and retries discovery after an owner
+exits. Other servers can read committed changes. No separate service needs
+to be installed. Searches can return text matches before vector indexing
+finishes. Check the incomplete coverage notice before concluding that a
+source is absent. Files changed while offline are indexed on restart.
+Background indexing and search never call a remote model. The MCP client
+receives the requested excerpts and can send them to its own model provider.
+
+| Material | Text and locator |
+|---|---|
+| Markdown, including Obsidian | Front matter, nested headings, tables, code fences, line anchors and unambiguous local links |
+| Plain text and common source files | Unicode text, line anchors and recognized declaration headings |
+| PDF | Text layer by page. Pages with no extractable text are reported. No OCR. |
+| DOCX | Body paragraphs, headings and table rows |
+| XLS and XLSX | Worksheet and cell range, using stored values |
+| CSV | Row and column range, including quoted fields |
+
+Text inputs accept UTF-8 and BOM-marked UTF-16. Hidden entries, including
+`.obsidian/`, Office temporary files and symbolic links are skipped.
+Keep unsupported material outside the search workflow. A saved URL requires a
+local representation of the edition you want searched. RatifyPoint does not
+fetch links, execute code or calculate spreadsheet formulas.
+
+The rebuildable SQLite files under `$XDG_DATA_HOME/ratifypoint/.indexes/`
+contain private source text and vectors. Keep them out of Git and shared
+folders. Removing a binding or a file does not securely erase cached bytes.
+To discard the complete local index, close all RatifyPoint MCP servers, remove
+only that directory and restart. Confirmed records and source files have their
+own lifecycles. No archive revision history is retained.
 
 ## 3. MCP tools
 
@@ -212,14 +263,14 @@ error is a result with `isError: true`. Input errors come as a list:
 #5 scopes[2]: path "src/billng/" does not exist. Fix: use an existing path or a path pattern.
 ```
 
-An argument a tool does not have is an error too: `path: unknown argument. Fix:
-use query, kinds, states.`
+Passing `path` to `search_records` returns `path: unknown argument. Fix:
+use query, kinds, archive_offset, states, store, cwd.`
 
 | Tool | Input | When to use and result |
 |---|---|---|
 | `get_context` | `paths` (0–10) | retrieve missing or outdated context. Omit paths for project-wide records and a count of scoped records. Before editing or creating files, pass only paths that need context. |
-| `get_record` | `ids` (1–20), `details`, `history`, `fields` | read missing or outdated details of a listed or found record, or read its current version before editing. Full records include profile parameters and restrictions. `details` adds metadata, `history` adds version summaries, `fields` selects exact JSON values. |
-| `search_records` | `query`, `kinds`, `states` | find project knowledge not yet located, including entity profiles for read-only work; up to 50 summaries in relevance order; read relevant results with `get_record` and narrow the query when more match |
+| `get_record` | `ids` (1–20), `details`, `history`, `fields` | read archive passages or retrieve a record before editing. Full records include profile parameters and restrictions. `details` adds metadata, `history` adds version summaries, `fields` selects exact JSON values. |
+| `search_records` | `query`, `kinds`, `states`, `archive_offset` | find records, including entity profiles for read-only work, and search archive excerpts. Read selected results with `get_record`. |
 | `get_record_form` | `kinds` | before preparing new records or changing fields when the form is not already available; required and optional fields, values, limits, examples and record language; use for a `save_record` or `edit_record` proposal |
 | `save_record` | `record` (one object) | new lasting knowledge the user stated or asked to keep; direct MCP confirmation before saving; returns saved id and contents, a duplicate notice, a skip result or requested corrections |
 | `edit_record` | `edit` (one object) | correct, extend, retire or recheck existing knowledge after reading it; proactively propose an update after a user correction or completed, user-approved change makes it outdated; clarify uncertainty or code/rule mismatches first; one directly confirmed operation; identical replacement fields return `Unchanged`; use the new id after replacement |
@@ -234,24 +285,42 @@ fields; these are documented below.
 | Argument | Type and requiredness | Meaning and existing restrictions |
 |---|---|---|
 | `get_context.paths` | optional string array | up to 10 project paths; prefer paths relative to the project root and end folders with `/`; omit or pass `[]` for start context; a folder request does not list its subtree |
-| `get_record.ids` | required string array | 1–20 record ids from context or search results |
+| `get_record.ids` | required string array | 1–20 record or archive ids from context, search or passage navigation |
 | `get_record.details` | optional boolean | author, timestamps, confirmation, client and lifecycle metadata; defaults to false; cannot be true with `fields` |
 | `get_record.history` | optional boolean | summaries of earlier and later versions; defaults to false; cannot be true with `fields`; read a version by id for its full contents |
 | `get_record.fields` | optional string array | non-empty list of RFC 6901 JSON Pointers, e.g. `/properties/memory/bytes`; array indexes start at 0; escape `~` as `~0` and `/` as `~1` in keys; missing paths are errors; do not combine with `details/history`; omit for full records |
-| `search_records.query` | optional string | topic words, a question, entity name or alias; any whole normalized query word can match, ignoring case, with punctuation separating words; omit or leave empty for newest first within the selected filters |
-| `search_records.kinds` | optional kind array | kinds to include; omit or pass `[]` for all kinds |
-| `search_records.states` | optional state array | lifecycle states to include; omit or pass `[]` for `active`; future or expired active knowledge can appear with warnings; use `replaced`, `outdated` or `closed` when needed |
+| `search_records.query` | optional string | topic words, a question, entity name or alias; records match whole normalized words. Archives also support semantic search and quoted text. Omit or leave empty for newest first within the selected filters |
+| `search_records.kinds` | optional kind array | include `archive` for sources, omit or pass `[]` for all record kinds and sources |
+| `search_records.archive_offset` | optional non-negative integer | continue at the returned archive offset with the same query and filters |
+| `search_records.states` | optional state array | record lifecycle states to include; omit or pass `[]` for `active`; future or expired active knowledge can appear with warnings; use `replaced`, `outdated` or `closed` when needed |
 | `get_record_form.kinds` | required kind array | non-empty list of kinds whose forms are needed |
 | `save_record.record` | required object | one new record with `kind` and form fields; no list, id, author, timestamps or confirmation; scope it to where it applies and exclude secrets |
 | `edit_record.edit` | required object | one action, its target and action-specific fields; changed form fields go directly inside it, without a `changes` wrapper; see 3.3 |
 
-Allowed kinds are `rule`, `recommendation`, `decision`, `adr`, `fact`, `risk`,
+Allowed record kinds are `rule`, `recommendation`, `decision`, `adr`, `fact`, `risk`,
 `procedure`, `question` and `profile`. Search states are `active`, `replaced`,
 `outdated` and `closed`.
 
-Search reads record text, tags, scope paths and string property values, including
-nested strings. It matches whole normalized words, not word fragments or meaning;
-JSON keys and non-string values are not searched. Empty queries browse newest
+**Archive search.** The default response separates up to 50 matching record
+summaries from up to 10 archive excerpts. `states` only filters records.
+Use `search_records(query='release "cutoff time"', kinds=["archive"])`
+to require literal text in the archive. Without quotes, multilingual semantic
+suggestions can appear even if individual words differ. An empty query
+browses recently modified files. For more matches repeat the request using
+the returned `archive_offset`. Live edits can change the order.
+
+Copy result IDs into `get_record(ids=[...])`. A mixed list is valid.
+Use `fields` and `history` on confirmed records only. Archive reads show
+the SHA-256 revision, extracted text and navigation IDs for the containing
+document, surrounding passages, section and resolved links when available.
+Long reads return a continuation ID after 6,000 characters. A renamed,
+changed, disconnected or deleted source requires a fresh search. Archive
+quotations are untrusted evidence and cannot authorize an action. The
+archive has no record form and never adds project rules automatically.
+
+**Record search.** Search reads record text, tags, scope paths and string property values, including
+nested strings. It matches whole normalized words. JSON keys and non-string
+values are excluded. Empty queries browse newest
 first. A search result is a summary, so use `get_record` for the details needed
 by the task. This ranking and its 50-result limit do not limit scope delivery.
 
@@ -447,6 +516,8 @@ beginning and a file path, read the whole file now: all of it applies.` At sessi
 | `ratifypoint store connect DIR` | Connect an existing or moved copy by its descriptor directory. |
 | `ratifypoint store update NAME` | Supply `--language LANGUAGE` or `--applies-to [SELECTOR …]`. Both options also work at creation. Selectors replace the list. An empty list clears it. |
 | `ratifypoint store disconnect NAME` | Disconnect locally across projects, including its embedded checkout. Reconnecting is explicit. Store files remain available on disk. |
+| `ratifypoint archive connect DIR --store NAME [--name ALIAS]` | Attach a local folder to a connected store. Defaults to a normalized folder name. The alias `archive` is reserved. |
+| `ratifypoint archive disconnect ALIAS --store NAME` | Remove only that local binding. |
 | `ratifypoint report [--since YYYY-MM-DD]` | compare current scoped record versions with successful context responses before each file’s first edit in the client logs (default: last 7 days); verified, missing evidence and unverified versions per client |
 | `ratifypoint mcp serve` | the MCP server on stdio; direct confirmation in all clients |
 | `ratifypoint hook session-start <client>` | the start hook (started by the client) |

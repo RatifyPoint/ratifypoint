@@ -107,6 +107,10 @@ class Store:
         return self.directory / "records"
 
     @property
+    def archive(self) -> Path:
+        return self.directory / "archive"
+
+    @property
     def write_journal(self) -> Path:
         return self.directory / ".pending-write.json"
 

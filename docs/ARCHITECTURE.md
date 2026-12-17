@@ -21,6 +21,12 @@ For example, the CLI command `ratifypoint get_context`, the MCP tool `get_contex
 | [delivery](../src/ratifypoint/delivery/README.md) and [presentation](../src/ratifypoint/presentation/README.md) | Select records for the request, render them and create delivery receipts. |
 | [integrations](../src/ratifypoint/integrations/README.md) | Generate plugin files and register them with native clients. |
 
+## Searching archives
+
+The MCP server watches the [archive sources](REFERENCE.md#archive) of connected stores. A single writer per folder updates a local SQLite index. Requests select sources visible to the current project and store. The search service combines text matches with multilingual vectors, then checks each selected file against its indexed SHA-256. A changed file requires a fresh search.
+
+The model package in [packages/embeddings](../packages/embeddings/) pins the ONNX model and tokenizer by revision and SHA-256. Building it requires access to those files. The installed wheel includes both resources for offline use.
+
 ## Saving a record
 
 The pipeline captures the OS username and any Git name and email for the request's working directory in `RequestContext.author`. It keeps that identity through confirmation. The [author fields](REFERENCE.md#13-service-fields) on a new version and on a state change follow the same policy. Personal records retain only the username.
@@ -63,9 +69,10 @@ To verify what a person sees, follow the [quick start](../README.md#quick-start)
 ### Build the release files
 
 ```sh
+uv build --wheel packages/embeddings --out-dir dist/model
 uv build
-uv run twine check --strict dist/*
-uv run check-wheel-contents dist/*.whl
+uv run twine check --strict dist/*.whl dist/*.tar.gz dist/model/*
+uv run check-wheel-contents dist/*.whl dist/model/*.whl
 ```
 
-The release workflow uses the same wheel and source archive for GitHub and PyPI.
+CI installs the application and model wheels together on Python 3.11 through 3.14. A release checks the SHA-256 of the model wheel downloaded from PyPI before publishing the application. The application wheel and source archive are identical on GitHub and PyPI.

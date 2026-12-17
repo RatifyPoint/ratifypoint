@@ -30,7 +30,13 @@ R = TypeVar("R")
 class RequestPipeline:
     """Scope parsing, execution and response formatting to one diagnostic record."""
 
-    def __init__(self, source: Source, client: str | None = None) -> None:
+    def __init__(
+        self,
+        source: Source,
+        client: str | None = None,
+        observe: Callable[[RequestContext[object]], None] | None = None,
+    ) -> None:
+        self.observe = observe
         self.log = LogCollector(source, client)
 
     def __enter__(self) -> "RequestPipeline":
@@ -69,6 +75,8 @@ class RequestPipeline:
             log.parameters(explicit_store=params.store is not None)
         if not isinstance(params, IntegrationParams):
             workspace = ctx.workspace
+            if self.observe:
+                self.observe(ctx)
             log.bind(
                 project_named=workspace.project.name is not None,
                 active_stores=len(workspace.stores),
