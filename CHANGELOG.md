@@ -5,6 +5,7 @@
 - Connect local archives, search files offline across languages and verify passages against the indexed document revision.
 - Use `ratifypoint archive connect` to attach a folder. The MCP server updates its local index in the background. Use `search_records` and `get_record` for [search and passage navigation](docs/REFERENCE.md#archive).
 - Installation includes the search model. Existing 2026.12.2 stores need no migration. Review [archive privacy and rollback](docs/installation.md#existing-projects) before upgrading.
+- Follow the new [quick start](README.md#quick-start), [12 use cases](docs/use-cases/README.md) and guides for [teams](docs/team-setup.md), [shared standards](docs/organization.md) and [privacy](docs/privacy.md).
 
 ## 2026.12.2 · 2026-12-15
 

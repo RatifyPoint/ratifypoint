@@ -1,6 +1,8 @@
 # Install and manage RatifyPoint
 
-For your first project, follow the [quick start](../README.md#quick-start). The CLI requires Python 3.11 or newer. You can use a personal store without Git. Keep the Python environment you install into. The client plugins use the absolute path of its executable.
+Start with the [quick start](../README.md#quick-start). Once your client is connected, [save a decision](everyday-use.md) or [join your team's project](team-setup.md#join-an-existing-project).
+
+The CLI requires Python 3.11 or newer. You can use a personal store without Git. Keep the Python environment you install into. The client plugins use the absolute path of its executable.
 
 ## Install the Python tool
 

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ratifypoint"
 version = "2026.12.3"
-description = "User-confirmed project rules and decisions for Codex CLI and Claude Code."
+description = "Share approved project rules and decisions across Codex CLI, Claude Code, and your team."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
