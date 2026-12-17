@@ -22,6 +22,7 @@ from ...request.context import Answer, Window
 from ...request.parameters import (
     MAX_PATHS,
     MAX_RECORDS,
+    SEARCH_KINDS,
     EditRecordParams,
     GetContextParams,
     GetRecordFormParams,
@@ -52,7 +53,7 @@ SCHEMAS: dict[str, dict[str, Any]] = {
             "ids": {
                 **TEXTS,
                 "description": (
-                    f"Required list of 1–{MAX_RECORDS} record ids "
+                    f"Required list of 1–{MAX_RECORDS} record or archive ids "
                     "from context or search results."
                 ),
             },
@@ -96,16 +97,21 @@ SCHEMAS: dict[str, dict[str, Any]] = {
             },
             "kinds": {
                 "type": "array",
-                "items": {"enum": list(KINDS)},
+                "items": {"enum": list(SEARCH_KINDS)},
                 "description": (
-                    "Record kinds to include. Omit or pass [] to search all kinds."
+                    "Use archive for sources only. Omit or pass [] for both."
                 ),
+            },
+            "archive_offset": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Offset from the previous archive page.",
             },
             "states": {
                 "type": "array",
                 "items": {"enum": list(STATES)},
                 "description": (
-                    "Lifecycle states to include. Omit or pass [] for active. "
+                    "Record states only. Omit or pass [] for active. "
                     "Active results may include future or expired knowledge with "
                     "warnings. Use replaced, outdated or closed when needed."
                 ),
@@ -265,7 +271,10 @@ class Arguments:
 class Adapter:
     """Serialize tool calls while binding each confirmation to its own MCP request."""
 
-    def __init__(self, start: Path, home: Path) -> None:
+    def __init__(
+        self, start: Path, home: Path, archives: application.ArchiveSession
+    ) -> None:
+        self.archives = archives
         self.start = start
         self.home = home
         self.lock = anyio.Lock()
@@ -297,7 +306,7 @@ class Adapter:
         client_params = ctx.session.client_params
         client = client_params.client_info.name if client_params else None
         try:
-            with RequestPipeline("mcp", client) as call:
+            with RequestPipeline("mcp", client, self.archives.observe) as call:
                 async with self.lock:
                     body = await anyio.to_thread.run_sync(self._call, call, ctx, params)
                 return _result(body, False)
@@ -344,10 +353,14 @@ class Adapter:
             )
             return call.run(application.get_record, selection, cwd=cwd, home=self.home)
         if name == "search_records":
+            offset = raw.get("archive_offset", 0)
+            if type(offset) is not int:
+                raise CommandError("archive_offset must be an integer.")
             search = SearchRecordsParams(
                 args.text("query"),
                 args.strings("kinds"),
                 args.strings("states"),
+                archive_offset=offset,
                 store=store,
             )
             return call.run(application.search_records, search, cwd=cwd, home=self.home)
@@ -430,8 +443,10 @@ def _schema(window: Window) -> dict[str, Any]:
     return {"type": "object", "properties": properties, "required": ["answer"]}
 
 
-def create_server(start: Path, home: Path) -> Server[Any]:
-    adapter = Adapter(start, home)
+def create_server(
+    start: Path, home: Path, archives: application.ArchiveSession
+) -> Server[Any]:
+    adapter = Adapter(start, home, archives)
     return Server(
         "ratifypoint",
         version=__version__,
@@ -445,12 +460,17 @@ async def serve(start: Path, home: Path) -> None:
     """The server on stdio until the client closes it. Only the handshake era
     of MCP: its windows are requests in the middle of a call; a
     client that probes the 2026-07-28 era falls back to `initialize`."""
-    mcp_server = create_server(start, home)
+    archives = application.ArchiveSession(start, home)
+    mcp_server = create_server(start, home, archives)
     options = mcp_server.create_initialization_options()
-    async with stdio_server() as (read, write):
-        await serve_loop(
-            mcp_server, read, write, lifespan_state={}, init_options=options
-        )
+    archives.start()
+    try:
+        async with stdio_server() as (read, write):
+            await serve_loop(
+                mcp_server, read, write, lifespan_state={}, init_options=options
+            )
+    finally:
+        archives.close()
 
 
 def _result(body: str | dict[str, object], error: bool) -> types.CallToolResult:

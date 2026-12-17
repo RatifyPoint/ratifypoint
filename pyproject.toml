@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ratifypoint"
-version = "2026.12.2"
-description = "User-confirmed project rules and decisions for Codex CLI and Claude Code."
+version = "2026.12.3"
+description = "Share approved project rules and decisions across Codex CLI, Claude Code, and your team."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
@@ -24,6 +24,14 @@ dependencies = [
   "filelock>=3.20,<4",
   "mcp>=2.2,<3",
   "pathspec>=1.1,<2",
+  "markdown-it-py>=4,<5",
+  "numpy>=2.2,<2.5",
+  "onnxruntime>=1.23,<2",
+  "python-calamine>=0.4,<1",
+  "pypdf>=6,<8",
+  "ratifypoint-embeddings==1.0.0",
+  "tokenizers>=0.22,<0.24",
+  "watchfiles>=1.1,<2",
 ]
 classifiers = [
   "Development Status :: 5 - Production/Stable",
@@ -44,6 +52,9 @@ Changelog = "https://github.com/RatifyPoint/ratifypoint/blob/main/CHANGELOG.md"
 
 [tool.setuptools]
 package-dir = {"" = "src"}
+
+[tool.uv.sources]
+ratifypoint-embeddings = { path = "packages/embeddings" }
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -1,6 +1,7 @@
 """Public operations. All caller-specific protocol code belongs in api."""
 
 from ..integrations import CLIENTS
+from .archive import ArchiveSession, configure_archive
 from .context import get_context
 from .edit import edit_record
 from .integrations import install, uninstall
@@ -16,6 +17,8 @@ from .stores import (
 )
 
 __all__ = [
+    "ArchiveSession",
+    "configure_archive",
     "get_context",
     "get_record",
     "get_record_form",

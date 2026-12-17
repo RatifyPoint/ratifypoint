@@ -9,6 +9,7 @@ from ..model.json import JSONValue
 from ..presentation import errors_text
 from . import CommandError
 
+SEARCH_KINDS = (*KINDS, "archive")
 MAX_PATHS = 10
 MAX_RECORDS = 20
 
@@ -79,9 +80,16 @@ class SearchRecordsParams(StoreSelection):
     query: str
     kinds: tuple[str, ...]
     states: tuple[str, ...]
+    archive_offset: int = 0
+
+    @property
+    def includes_archive(self) -> bool:
+        return not self.kinds or "archive" in self.kinds
 
     def __post_init__(self) -> None:
-        errors = _unknown("kinds", self.kinds, KINDS) + _unknown(
+        if self.archive_offset < 0:
+            raise CommandError("archive_offset must be non-negative")
+        errors = _unknown("kinds", self.kinds, SEARCH_KINDS) + _unknown(
             "states", self.states, STATES
         )
         if errors:
@@ -152,6 +160,12 @@ class ConnectStoreParams:
 @dataclass(frozen=True)
 class DisconnectStoreParams:
     name: str
+
+
+@dataclass(frozen=True)
+class ArchiveParams(StoreSelection):
+    alias: str
+    path: Path | None
 
 
 @dataclass(frozen=True)

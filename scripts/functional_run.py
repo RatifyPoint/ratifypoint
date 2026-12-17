@@ -1449,12 +1449,99 @@ async def export_lifecycle(executable: Path, project: Path) -> None:
     )
 
 
+async def shipping_passage(client: ClientSession, day: str) -> str:
+    """Wait for semantic indexing, then verify the cited English source."""
+    with anyio.fail_after(60):
+        while True:
+            reply = await client.call_tool(
+                "search_records",
+                {"kinds": ["archive"], "query": "envío de pedidos"},
+            )
+            text = result_text(reply)
+            assert not reply.is_error, text
+            if day in text and "Incomplete archive coverage" not in text:
+                break
+            await anyio.sleep(0.2)
+    assert "semantic suggestion" in text, text
+    match = re.search(r"\[(default~archive-[\w.]+)\] team/shipping\.md", text)
+    assert match, text
+    reference = match[1]
+    await call(client, "get_record", {"ids": [reference]}, f"ship on {day}.")
+    return reference
+
+
+async def archive_lifecycle(executable: Path, project: Path) -> None:
+    """Connect a folder, read live revisions across languages and revoke access."""
+    user = project.parent / "user"
+    notes = project.parent / "notes"
+    notes.mkdir()
+    meeting = notes / "shipping.md"
+    meeting.write_text("Orders ship on Monday.")
+    run_cli(
+        executable,
+        project,
+        user,
+        "archive",
+        "connect",
+        str(notes),
+        "--name",
+        "team",
+        "--store",
+        "default",
+    )
+    server = StdioServerParameters(
+        command=str(executable),
+        args=["mcp", "serve"],
+        cwd=project,
+        env=environment(user),
+    )
+    async with stdio_client(server) as (reader, writer):
+        async with ClientSession(reader, writer) as client:
+            await client.initialize()
+            original = await shipping_passage(client, "Monday")
+            meeting.write_text("Orders ship on Friday.")
+            await call(
+                client,
+                "get_record",
+                {"ids": [original]},
+                "Cannot read archive reference",
+                error=True,
+            )
+            revised = await shipping_passage(client, "Friday")
+            assert revised != original
+            run_cli(
+                executable,
+                project,
+                user,
+                "archive",
+                "disconnect",
+                "team",
+                "--store",
+                "default",
+            )
+            await call(
+                client,
+                "get_record",
+                {"ids": [revised]},
+                "Cannot read archive reference",
+                error=True,
+            )
+            await call(
+                client,
+                "search_records",
+                {"kinds": ["archive"]},
+                "No indexed archive matches.",
+            )
+    assert meeting.read_text() == "Orders ship on Friday."
+
+
 async def run(executable: Path, workspace: Path) -> None:
     for name, workflow in (
         ("embedded", lifecycle),
         ("scoped", scoped_lifecycle),
         ("related", related_lifecycle),
         ("export", export_lifecycle),
+        ("archive", archive_lifecycle),
     ):
         folder = workspace / name
         folder.mkdir()

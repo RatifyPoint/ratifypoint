@@ -8,6 +8,7 @@ from pathlib import Path
 
 from .. import application
 from ..request.parameters import (
+    ArchiveParams,
     ConnectStoreParams,
     CreateStoreParams,
     DisconnectStoreParams,
@@ -67,6 +68,16 @@ def _parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
     for name in ("install", "uninstall"):
         commands.add_parser(name).add_argument("client", choices=application.CLIENTS)
+    sources = commands.add_parser(
+        "archive", help="Manage local archive sources"
+    ).add_subparsers(dest="action", required=True)
+    attach = sources.add_parser("connect")
+    attach.add_argument("path", type=Path)
+    attach.add_argument("--name", help="Stable local name, defaults to the folder name")
+    detach = sources.add_parser("disconnect")
+    detach.add_argument("name")
+    for action in (attach, detach):
+        action.add_argument("--store", required=True)
     _store_parser(commands.add_parser("store", help="Manage local store connections"))
     commands.add_parser(
         "get_context", help="Get start context or scoped knowledge for project paths"
@@ -103,6 +114,19 @@ def run(argv: list[str]) -> int:
                 print(delivery.text.rstrip("\n"))
             elif args.command == "report":
                 print(call.run(application.report, ReportParams(args.since)), end="")
+            elif args.command == "archive":
+                path = (
+                    args.path.expanduser().absolute()
+                    if args.action == "connect"
+                    else None
+                )
+                alias = args.name or ""
+                print(
+                    call.run(
+                        application.configure_archive,
+                        ArchiveParams(alias, path, store=args.store),
+                    )
+                )
             elif args.command == "store":
                 print(_store_command(call, args))
             elif args.command in ("install", "uninstall"):
