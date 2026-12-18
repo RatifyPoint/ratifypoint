@@ -1102,9 +1102,16 @@ async def scoped_lifecycle(executable: Path, project: Path) -> None:
                         "Saved as",
                     )
                 )
-                await call(
-                    client, "get_record", {"ids": [handle(created)]}, saved["currency"]
-                )
+                for details, reference in (
+                    (False, handle(saved["currency"])),
+                    (True, saved["currency"]),
+                ):
+                    await call(
+                        client,
+                        "get_record",
+                        {"ids": [handle(created)], "details": details},
+                        f"related: {reference} ",
+                    )
             billing = result_text(
                 await call(
                     client,
