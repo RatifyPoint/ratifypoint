@@ -22,8 +22,10 @@ import mcp_types as types
 from functional_run import (
     RULE,
     FormInputs,
+    HeldApproval,
     call,
     environment,
+    handle,
     make_project,
     record_files,
     result_text,
@@ -33,29 +35,9 @@ from functional_run import (
 from functional_run import (
     run as core_run,
 )
-from mcp.client.session import ClientRequestContext, ClientSession
+from mcp.client.session import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 from store_workflow import run as store_run
-
-
-class HeldApproval(FormInputs):
-    """A real client's generated user response, released by the scenario driver."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.hold = False
-        self.received = anyio.Event()
-        self.release = anyio.Event()
-
-    async def __call__(
-        self, context: ClientRequestContext, params: types.ElicitRequestParams
-    ) -> types.ElicitResult | types.ErrorData:
-        answer = await super().__call__(context, params)
-        if self.hold:
-            self.received.set()
-            await self.release.wait()
-            self.hold = False
-        return answer
 
 
 @asynccontextmanager
@@ -181,7 +163,7 @@ async def branch_lifecycle(executable: Path, project: Path) -> None:
         git(project, "add", ".ratifypoint")
         git(project, "commit", "-qm", "Keep both alternatives for explicit review")
         context = result_text(await call(client, "get_context", {}, "Conflicts with"))
-        assert development in context and main_version in context
+        assert handle(development) in context and handle(main_version) in context
         forms.accept("approve")
         reply = await call(
             client,
@@ -259,7 +241,7 @@ async def concurrent_lifecycle(executable: Path, project: Path) -> None:
             current_file = project / ".ratifypoint/records/rule" / f"{current}.json"
             author = json.loads(current_file.read_text())["author"]
             assert author["git_name"] == "Functional Run"
-            await call(first_client, "get_context", {}, current)
+            await call(first_client, "get_context", {}, handle(current))
             first.accept("approve")
             await call(
                 first_client,
@@ -330,18 +312,18 @@ async def switched_approval_lifecycle(executable: Path, project: Path) -> None:
             "Confirmation crossed from main into dev and wrote there"
         )
         assert record_files(project) == before
-        await call(client, "get_context", {}, original)
+        await call(client, "get_context", {}, handle(original))
         approved_dev = await save_rule(
             client, forms, "A new proposal approved for dev."
         )
         git(project, "add", ".ratifypoint")
         git(project, "commit", "-qm", "Approved dev knowledge")
         git(project, "checkout", "main")
-        context = result_text(await call(client, "get_context", {}, original))
-        assert approved_dev not in context
+        context = result_text(await call(client, "get_context", {}, handle(original)))
+        assert handle(approved_dev) not in context
         git(project, "merge", "dev", "--no-edit")
     async with project_client(executable, project, forms) as client:
-        await call(client, "get_context", {}, approved_dev)
+        await call(client, "get_context", {}, handle(approved_dev))
 
 
 async def damaged_record_lifecycle(executable: Path, project: Path) -> None:
@@ -362,7 +344,11 @@ async def damaged_record_lifecycle(executable: Path, project: Path) -> None:
             path.write_bytes(contents)
             reply = await client.call_tool("get_context", {})
             text = result_text(reply)
-            if reply.is_error or healthy not in text or "Tell the user:" not in text:
+            if (
+                reply.is_error
+                or handle(healthy) not in text
+                or "Tell the user:" not in text
+            ):
                 failures.append({"contents": repr(contents), "response": text})
             path.write_bytes(original)
         settings = project / ".ratifypoint/settings.json"
@@ -384,7 +370,7 @@ async def damaged_record_lifecycle(executable: Path, project: Path) -> None:
             "confirmation": "elicitation",
         }
         path.write_text(json.dumps(legacy), encoding="utf-8")
-        await call(client, "get_context", {}, damaged)
+        await call(client, "get_context", {}, handle(damaged))
         forms.accept("approve")
         await call(
             client,
@@ -555,7 +541,7 @@ async def local_worktree_recovery(executable: Path, project: Path) -> None:
     killed = Event()
     try:
         async with project_client(executable, worktree, forms) as client:
-            await call(client, "get_context", {}, original)
+            await call(client, "get_context", {}, handle(original))
 
             async def interrupt() -> None:
                 await anyio.to_thread.run_sync(

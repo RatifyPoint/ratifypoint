@@ -8,9 +8,11 @@ from ..knowledge.conflicts import conflicts, open_questions
 from ..knowledge.integrity import edited
 from ..knowledge.lifecycle import Lifecycle
 from ..model.form import Record
+from ..model.ids import short_id
 from ..model.scope import STORE_WIDE, applies, scopes_text
-from .receipt import DeliveryReceipt, revision
+from ..model.topics import topics
 
+TOPIC_CHARS = 500
 HEADINGS = (
     ("RULES", ("rule",)),
     ("RISKS", ("risk",)),
@@ -37,7 +39,6 @@ KIND_ORDER = tuple(kind for _, kinds in HEADINGS for kind in kinds)
 # How the scope "project" is shown: the project root, never a word to guess.
 PROJECT_SCOPE = "./ (the whole project)"
 
-# The first line of the start context; `report` finds sessions that got it.
 START = "RatifyPoint context for the project"
 PRECEDENCE = (
     'Deeper scope overrides broader. Full record: get_record(ids=["<id>"]). '
@@ -97,7 +98,7 @@ class ContextResponse:
 
 def start_delivery(ctx: Context) -> ContextResponse:
     """Render and count the same selection, including title-only entries."""
-    items = _items(ctx)
+    items = _items(ctx, include_links=False)
     core = []
     counts = dict.fromkeys(ctx.stores, 0)
     folders = []
@@ -127,6 +128,8 @@ def start_delivery(ctx: Context) -> ContextResponse:
         blocks.append([f"Scope: {PROJECT_SCOPE}", *_core_lines(core)])
     if folders:
         blocks.append([FOLDER_RECORDS.format(counts=_counts(folders))])
+    if folders or indexed_elsewhere:
+        blocks.append(_topic_index([*folders, *indexed_elsewhere]))
     blocks.append(_problems(ctx))
     return ContextResponse(
         _join(
@@ -136,11 +139,46 @@ def start_delivery(ctx: Context) -> ContextResponse:
     )
 
 
+def _topic_index(hidden: list[Item]) -> list[str]:
+    """Summarize only the records that were not already individually listed."""
+    counts: Counter[str] = Counter()
+    labels: dict[str, str] = {}
+    untagged = 0
+    for item in hidden:
+        tagged = topics(item.record)
+        if not tagged:
+            untagged += 1
+        for key, label in tagged.items():
+            labels.setdefault(key, label)
+            counts[key] += 1
+    lines = []
+    if counts:
+        names = sorted(counts, key=lambda key: (-counts[key], key))
+        listed: list[str] = []
+        for key in names:
+            name = labels[key]
+            entry = f"{name} ({counts[key]})" if counts[key] > 1 else name
+            if len(", ".join([*listed, entry])) > TOPIC_CHARS:
+                break
+            listed.append(entry)
+        if len(listed) < len(names):
+            while True:
+                suffix = f"… {len(names) - len(listed)} more topics"
+                if len(", ".join([*listed, suffix])) <= TOPIC_CHARS:
+                    listed.append(suffix)
+                    break
+                listed.pop()
+        lines.append("Knowledge topics: " + ", ".join(listed))
+    if untagged:
+        lines.append(f"Records without topic labels: {untagged}.")
+    return lines
+
+
 def start_context(ctx: Context) -> str:
     return start_delivery(ctx).text
 
 
-def path_context(ctx: Context, paths: list[str]) -> tuple[str, DeliveryReceipt]:
+def path_context(ctx: Context, paths: list[str]) -> str:
     """Records that apply to the paths, from the paths up; the records for the
     whole project are in the start context."""
     found = [
@@ -148,10 +186,6 @@ def path_context(ctx: Context, paths: list[str]) -> tuple[str, DeliveryReceipt]:
         for item in _items(ctx)
         if applies_to_paths(item.record, paths, ctx.scope_keys)
     ]
-    receipt = DeliveryReceipt(
-        {item.record["id"]: revision(item.record) for item in found},
-        complete=not ctx.problems,
-    )
     listed = ", ".join(paths)
     header = [
         f"RatifyPoint records for {listed}",
@@ -160,14 +194,14 @@ def path_context(ctx: Context, paths: list[str]) -> tuple[str, DeliveryReceipt]:
     ]
     if not found:
         empty = f"No records apply to {listed} beyond those for the whole project."
-        return _join(header, [[empty + _folder_note(paths)], _problems(ctx)]), receipt
+        return _join(header, [[empty + _folder_note(paths)], _problems(ctx)])
     lines = []
     for heading, kinds in HEADINGS:
         members = _ordered([item for item in found if item.record["kind"] in kinds])
         if members:
             lines.append(heading)
             lines += [scoped_line(item.record, item.marks) for item in members]
-    return _join(header, [lines, _problems(ctx)]), receipt
+    return _join(header, [lines, _problems(ctx)])
 
 
 def _folder_note(paths: list[str]) -> str:
@@ -216,36 +250,34 @@ def scoped_line(record: Record, marks: list[str]) -> str:
     return f"{record_line(record, marks)} Applies to: {where}"
 
 
-def _items(ctx: Context) -> list[Item]:
+def _items(ctx: Context, *, include_links: bool = True) -> list[Item]:
     """Records to show: active, in effect, not answered questions; with their
     marks."""
     lifecycle = Lifecycle(ctx.records, ctx.today)
     found = conflicts(lifecycle)
     doubts = open_questions(lifecycle)
-    known = {record["id"] for record in ctx.records}
+    known = lifecycle.by_id.keys() if include_links else set()
     items = []
     for record in lifecycle.delivered:
         conflicting = found.get(record["id"], set())
         questions = doubts.get(record["id"], [])
-        marks = _marks(record, conflicting, questions, lifecycle, known)
+        marks = summary_marks(record, conflicting, questions, lifecycle)
+        for other in record.get("related") or []:
+            if other in known and other not in questions:
+                marks.append(f"Related: {short_id(other)}.")
         items.append(Item(record, marks))
     return items
 
 
-def _marks(
+def summary_marks(
     record: Record,
     conflicting: set[str],
     questions: list[str],
     lifecycle: Lifecycle,
-    known: set[str],
 ) -> list[str]:
-    marks = [f"Conflicts with {other}." for other in sorted(conflicting)]
+    marks = [f"Conflicts with {short_id(other)}." for other in sorted(conflicting)]
     marks += open_question_marks(questions)
     marks += record_marks(record, lifecycle)
-    for other in record.get("related") or []:
-        # A link to a missing record is not shown; the problem line says so.
-        if other in known and other not in questions:
-            marks.append(f"Related: {other}.")
     return marks
 
 
@@ -278,7 +310,7 @@ def record_marks(record: Record, lifecycle: Lifecycle) -> list[str]:
 
 def open_question_marks(questions: list[str]) -> list[str]:
     """An unresolved doubt about a record, shown wherever the record is."""
-    return [f"Open question: {question}." for question in questions]
+    return [f"Open question: {short_id(question)}." for question in questions]
 
 
 def _problems(ctx: Context) -> list[str]:
@@ -286,33 +318,36 @@ def _problems(ctx: Context) -> list[str]:
 
 
 def _core_lines(items: list[Item]) -> list[str]:
-    full = [item for item in items if item.record["kind"] in FULL_IN_CORE]
-    indexed = [item for item in items if item.record["kind"] not in FULL_IN_CORE]
-    lines = []
+    lines: list[str] = []
+    indexed = False
     for heading, kinds in HEADINGS:
-        members = _ordered([item for item in full if item.record["kind"] in kinds])
-        if members:
-            lines.append(heading)
-            lines += [scoped_line(item.record, item.marks) for item in members]
-    if indexed:
-        lines.append(
-            "INDEX (titles only; profile details and procedure steps: get_record; "
-            "topic or entity lookup: search_records)"
-        )
-        for heading, kinds in HEADINGS:
-            members = _ordered(
-                [item for item in indexed if item.record["kind"] in kinds]
+        members = _ordered([item for item in items if item.record["kind"] in kinds])
+        if not members:
+            continue
+        full = kinds[0] in FULL_IN_CORE
+        if not full and not indexed:
+            lines.append(
+                "INDEX (titles only; get_record for details, search_records for topics)"
             )
-            if members:
-                lines.append(heading)
-                for item in members:
-                    record = item.record
-                    where = scopes_text(record["scopes"], record.get("exclusions"))
-                    lines.append(
-                        f"[{record['id']}] {record['title']}. Applies to: {where} "
-                        + " ".join(item.marks)
-                    )
+            indexed = True
+        lines.append(heading)
+        scopes: dict[str, list[Item]] = {}
+        for item in members:
+            where = scopes_text(item.record["scopes"], None)
+            scopes.setdefault(where, []).append(item)
+        for where, scoped in scopes.items():
+            lines.append(f"Applies to: {where}")
+            for item in scoped:
+                if full:
+                    lines.append(record_line(item.record, item.marks))
+                else:
+                    lines.append(title_line(item.record, item.marks))
     return lines
+
+
+def title_line(record: Record, marks: list[str]) -> str:
+    """A navigation entry carries the same warnings as the knowledge itself."""
+    return " ".join([f"[{short_id(record['id'])}]", record["title"], *marks])
 
 
 def _ordered(items: list[Item]) -> list[Item]:
@@ -324,15 +359,17 @@ def _ordered(items: list[Item]) -> list[Item]:
 def record_line(record: Record, marks: list[str]) -> str:
     """`[id]`, the essence and what the agent needs to act."""
     kind = record["kind"]
-    parts = [f"[{record['id']}]"]
+    identity = short_id(record["id"])
+    parts = [f"[{identity}]"]
     if kind == "procedure":
         parts.append(_sentence(record["title"]))
-        parts.append(f"Run when: {_sentence(record['trigger'])}")
-        parts.append(f'Steps and conditions: get_record(ids=["{record["id"]}"]).')
+        if record.get("trigger"):
+            parts.append(f"Run when: {_sentence(record['trigger'])}")
+        parts.append(f'Steps and conditions: get_record(ids=["{identity}"]).')
     elif kind == "profile":
         parts.append(
             f"{record['entity_type']} {record['entity_name']}. "
-            f'Parameters and restrictions: get_record(ids=["{record["id"]}"]).'
+            f'Parameters and restrictions: get_record(ids=["{identity}"]).'
         )
     elif kind == "rule" and record["type"] == "forbidden":
         # The statement names the forbidden action; the line must say it is one.
@@ -343,7 +380,7 @@ def record_line(record: Record, marks: list[str]) -> str:
         parts.append(f"When: {_sentence(record['when'])}")
     if kind == "risk" and record.get("mitigation"):
         parts.append(f"Mitigation: {_sentence(record['mitigation'])}")
-    if kind == "question":
+    if kind == "question" and record.get("until_answered"):
         parts.append(f"Until answered: {_sentence(record['until_answered'])}")
     return " ".join(parts + marks)
 

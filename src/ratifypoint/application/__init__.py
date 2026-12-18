@@ -4,9 +4,9 @@ from ..integrations import CLIENTS
 from .archive import ArchiveSession, configure_archive
 from .context import get_context
 from .edit import edit_record
+from .extraction import extract_archive
 from .integrations import install, uninstall
 from .records import get_record, get_record_form, search_records
-from .reports import ReportUnavailable, report
 from .save import save_record
 from .stores import (
     connect_store,
@@ -18,6 +18,7 @@ from .stores import (
 
 __all__ = [
     "ArchiveSession",
+    "extract_archive",
     "configure_archive",
     "get_context",
     "get_record",
@@ -32,7 +33,5 @@ __all__ = [
     "update_store",
     "install",
     "uninstall",
-    "report",
-    "ReportUnavailable",
     "CLIENTS",
 ]

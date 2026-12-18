@@ -3,25 +3,24 @@
 import argparse
 import json
 import sys
-from datetime import date, timedelta
 from pathlib import Path
 
 from .. import application
+from ..model.json import json_value
+from ..request import CommandError
 from ..request.parameters import (
     ArchiveParams,
     ConnectStoreParams,
     CreateStoreParams,
     DisconnectStoreParams,
+    ExtractionParams,
     GetContextParams,
     IntegrationParams,
-    ReportParams,
     StoreOptions,
     UpdateStoreParams,
 )
 from ..request.pipeline import EXPECTED_ERRORS, RequestPipeline
 from . import hooks
-
-REPORT_DAYS = 7
 
 
 def _store_parser(parser: argparse.ArgumentParser) -> None:
@@ -71,6 +70,10 @@ def _parser() -> argparse.ArgumentParser:
     sources = commands.add_parser(
         "archive", help="Manage local archive sources"
     ).add_subparsers(dest="action", required=True)
+    extract = sources.add_parser(
+        "extract", help="Read one extraction request as JSON on stdin"
+    )
+    extract.add_argument("--store", required=True)
     attach = sources.add_parser("connect")
     attach.add_argument("path", type=Path)
     attach.add_argument("--name", help="Stable local name, defaults to the folder name")
@@ -82,12 +85,6 @@ def _parser() -> argparse.ArgumentParser:
     commands.add_parser(
         "get_context", help="Get start context or scoped knowledge for project paths"
     ).add_argument("paths", nargs="*")
-    commands.add_parser("report").add_argument(
-        "--since",
-        type=date.fromisoformat,
-        default=date.today() - timedelta(days=REPORT_DAYS),
-        metavar="YYYY-MM-DD",
-    )
     mcp = commands.add_parser("mcp").add_subparsers(dest="action", required=True)
     mcp.add_parser("serve")
     hook = commands.add_parser("hook")
@@ -112,8 +109,18 @@ def run(argv: list[str]) -> int:
                     application.get_context, GetContextParams(tuple(args.paths))
                 )
                 print(delivery.text.rstrip("\n"))
-            elif args.command == "report":
-                print(call.run(application.report, ReportParams(args.since)), end="")
+            elif args.command == "archive" and args.action == "extract":
+                try:
+                    request = json_value(json.load(sys.stdin), "request")
+                except ValueError as exc:
+                    raise CommandError(f"Invalid extraction request: {exc}") from exc
+                if not isinstance(request, dict):
+                    raise CommandError("Expected an extraction request object.")
+                reply = call.run(
+                    application.extract_archive,
+                    ExtractionParams(request, store=args.store),
+                )
+                print(json.dumps(reply, ensure_ascii=False))
             elif args.command == "archive":
                 path = (
                     args.path.expanduser().absolute()
@@ -139,9 +146,6 @@ def run(argv: list[str]) -> int:
                 print(call.run(operation, IntegrationParams(args.client)))
             else:
                 raise AssertionError(f"Unhandled command {args.command}")
-    except application.ReportUnavailable as error:
-        print(error, end="")
-        return 1
     except Exception as error:
         if hook:
             print(hooks.failure(error))

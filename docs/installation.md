@@ -53,6 +53,26 @@ Restart Codex after changing the policy. When reporting a problem, include the o
 
 ## Existing projects
 
+### From 2026.12.3
+
+This release keeps record format 4. Existing stores and archive files need no
+migration. Close connected clients and back up your stores and local settings
+before upgrading. The first search may take longer while the local index updates.
+Repeat saved archive searches to obtain fresh references. Full record IDs remain valid.
+
+The `ratifypoint report` command and delivery receipts have been removed. Use
+`ratifypoint get_context path/to/file` to inspect current guidance. This cannot
+reconstruct what a previous session received.
+
+Upgrade everyone sharing a store before saving records with extraction evidence,
+facts marked `source-stated`, or risks and procedures that omit previously
+required fields. Older clients may reject these records. For a rollback, stop
+the clients, preserve a copy of any newer work and restore the compatible store
+snapshot if necessary.
+Reinstall `ratifypoint==2026.12.3` with the original package manager and reconnect
+the clients. Keep any unfinished extraction work private until you resume on a
+compatible version.
+
 ### From 2026.12.2
 
 Version 2026.12.3 keeps format 4 and requires no record migration. The installer downloads the multilingual model as a separate dependency (about 83 MB). The MCP server indexes supported files in each store's `archive/` folder. Review those folders before restarting clients and keep the [local index](REFERENCE.md#archive) private.

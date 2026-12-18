@@ -52,3 +52,20 @@ def related_changes(record: Record, lifecycle: Lifecycle) -> list[str]:
         if previous is None or previous.get(identity) != digest:
             changed.append(identity)
     return changed
+
+
+def incoming_links(lifecycle: Lifecycle, targets: list[Record]) -> list[str]:
+    """Find visible records citing any original in the affected version chains."""
+    affected = {record["id"] for record in targets}
+    pending = list(targets)
+    while pending:
+        for previous in pending.pop().get("replaces") or []:
+            if previous in lifecycle.by_id and previous not in affected:
+                affected.add(previous)
+                pending.append(lifecycle.by_id[previous])
+    return sorted(
+        record["id"]
+        for record in lifecycle.delivered
+        if record["id"] not in affected
+        and affected.intersection(record.get("related") or [])
+    )

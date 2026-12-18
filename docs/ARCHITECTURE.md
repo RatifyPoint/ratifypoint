@@ -6,7 +6,7 @@ The [reference](REFERENCE.md) describes the public commands, tools and record fo
 
 A CLI invocation, an MCP call or a client hook opens one request pipeline. Its adapter interprets the incoming protocol and validates the arguments. It calls a public operation in `ratifypoint.application` with a typed `RequestContext` and the request's `LogCollector`. The adapter renders the response in the client's format.
 
-For example, the CLI command `ratifypoint get_context`, the MCP tool `get_context` and session hooks use the same context operation. It resolves the project and applicable stores, selects records and renders context. A hook also formats a client event. A path request includes a receipt identifying the delivered record versions.
+For example, the CLI command `ratifypoint get_context`, the MCP tool `get_context` and session hooks use the same context operation. It resolves the project and applicable stores, selects records and renders context. A hook also formats a client event. A path request selects the guidance that applies to the named files and folders.
 
 ## Where to look
 
@@ -15,10 +15,10 @@ For example, the CLI command `ratifypoint get_context`, the MCP tool `get_contex
 | `api` | Parse terminal commands and hook events, expose MCP schemas, exchange forms and serialize results. |
 | `request` | Hold validated parameters, working directory, workspace and confirmation state for a single call. |
 | `logging` | Collect safe input summaries, events and timing. Optional JSON diagnostics go to stderr. |
-| `application` | Coordinate record reads, writes, store administration, delivery reports and plugin installation. |
+| `application` | Coordinate record reads, writes, store administration, archive sessions, extraction and plugin installation. |
 | [storage](../src/ratifypoint/storage/README.md) | Discover stores, read and validate files, lock writes and recover interrupted changes. |
 | [model](../src/ratifypoint/model/README.md) and [knowledge](../src/ratifypoint/knowledge/README.md) | Define record fields, scopes, lifecycle, duplicates, conflicts, links and integrity. |
-| [delivery](../src/ratifypoint/delivery/README.md) and [presentation](../src/ratifypoint/presentation/README.md) | Select records for the request, render them and create delivery receipts. |
+| [delivery](../src/ratifypoint/delivery/README.md) and [presentation](../src/ratifypoint/presentation/README.md) | Select applicable records, group results by kind and render confirmation forms. |
 | [integrations](../src/ratifypoint/integrations/README.md) | Generate plugin files and register them with native clients. |
 
 ## Searching archives
@@ -26,6 +26,12 @@ For example, the CLI command `ratifypoint get_context`, the MCP tool `get_contex
 The MCP server watches the [archive sources](REFERENCE.md#archive) of connected stores. A single writer per folder updates a local SQLite index. Requests select sources visible to the current project and store. The search service combines text matches with multilingual vectors, then checks each selected file against its indexed SHA-256. A changed file requires a fresh search.
 
 The model package in [packages/embeddings](../packages/embeddings/) pins the ONNX model and tokenizer by revision and SHA-256. Building it requires access to those files. The installed wheel includes both resources for offline use.
+
+When a file changes, the indexer checks its contents and reuses vectors for unchanged passage inputs. Search results group excerpts by document. Use the document reference to read the text, or a passage reference for a shorter excerpt.
+
+## Extracting from an archive
+
+An explicit `extract_archive` request starts a separate workflow. The calling agent interprets the text. RatifyPoint checks the submitted evidence and tracks drafts in a local journal. Each proposed write uses the same review and approval flow as a direct save or edit. See [archive extraction](REFERENCE.md#archive-extraction) for storage, privacy and restart behavior.
 
 ## Saving a record
 

@@ -14,8 +14,9 @@ would stop recognizing it. Reply in the conversation where you spotted it.
 
 Replace the folder with one that exists in your project. The agent prepares
 a record. Review the text, scope and destination in the confirmation dialog.
-**Yes** saves it, **Change** lets you correct a new proposal, and **Skip**
-leaves it unsaved. By default, the record is personal. To share it, name
+**Save** writes the record, **Request changes** sends your correction back to
+the agent for another review, and **Skip** leaves the record unsaved.
+By default, the record is personal. To share it, name
 the [team store](team-setup.md) in the request.
 
 Here is an earlier example of a confirmation and the same rule in another
@@ -85,6 +86,12 @@ Search runs locally with the bundled multilingual model. The MCP server
 indexes files while running and catches up on restart. If coverage is
 incomplete, check again after indexing before drawing conclusions.
 An archive passage is evidence. Changing a rule requires your confirmation.
+
+To read further, ask for the whole document or the section around the passage.
+For a meeting with several decisions, you can explicitly ask your agent to
+[prepare proposals from that file](REFERENCE.md#archive-extraction). Review
+the original wording, affected paths and dates. **Request changes** returns a
+new record for revision. **Skip** leaves the proposal unsaved.
 
 The connection is local to this computer. Each teammate connects their
 own copy. To detach the folder while keeping the originals, run

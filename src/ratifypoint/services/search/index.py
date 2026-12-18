@@ -19,17 +19,23 @@ from .source import Source, digest
 SCHEMA = """
 PRAGMA journal_mode=WAL;
 CREATE TABLE IF NOT EXISTS files(
-    path TEXT PRIMARY KEY, key TEXT NOT NULL UNIQUE, stamp TEXT NOT NULL,
+    path TEXT PRIMARY KEY, key TEXT NOT NULL UNIQUE, document BLOB UNIQUE NOT NULL,
+    stamp TEXT NOT NULL,
     modified INTEGER NOT NULL, revision TEXT NOT NULL, metadata TEXT NOT NULL,
-    links TEXT NOT NULL, warning TEXT NOT NULL);
+    links TEXT NOT NULL, warning TEXT NOT NULL, structure TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS spans(
     id INTEGER PRIMARY KEY, path TEXT NOT NULL, start INTEGER NOT NULL,
     body TEXT NOT NULL, location TEXT NOT NULL, section TEXT NOT NULL,
-    kind TEXT NOT NULL, embedding BLOB, UNIQUE(path,start));
-CREATE INDEX IF NOT EXISTS pending ON spans(id) WHERE embedding IS NULL;
+    kind TEXT NOT NULL, input_hash BLOB NOT NULL, UNIQUE(path,start));
+CREATE INDEX IF NOT EXISTS by_input ON spans(input_hash);
+CREATE TABLE IF NOT EXISTS vectors(
+    id INTEGER PRIMARY KEY, input_hash BLOB UNIQUE NOT NULL, embedding BLOB);
+CREATE INDEX IF NOT EXISTS pending ON vectors(id) WHERE embedding IS NULL;
+CREATE TABLE IF NOT EXISTS removed(input_hash BLOB PRIMARY KEY);
 CREATE VIRTUAL TABLE IF NOT EXISTS terms USING fts5(body,section,title,properties);
 CREATE TRIGGER IF NOT EXISTS remove_terms AFTER DELETE ON spans BEGIN
     DELETE FROM terms WHERE rowid=old.id;
+    INSERT OR IGNORE INTO removed VALUES(old.input_hash);
 END;
 CREATE TABLE IF NOT EXISTS status(
     id INTEGER PRIMARY KEY CHECK(id=1), scanning INTEGER NOT NULL,
@@ -86,29 +92,54 @@ def inventory(root: Path) -> Iterator[File]:
                 yield File.inspect(root, path)
 
 
+def document_key(path: str, revision: str) -> bytes:
+    """A document can be cited across rebuilds independently of window sizes."""
+    return hashlib.sha256(f"{path}\0{revision}".encode()).digest()[:12]
+
+
+def encoder_input(section: str, body: str) -> str:
+    """The cache and the encoder must see exactly the same heading prefix."""
+    return f"{section[:180]}\n{body}" if section and section not in body else body
+
+
 def replace(db: sqlite3.Connection, file: File, revision: str, doc: Document) -> None:
     """Readers see either the previous document or all new searchable spans."""
     with db:
         db.execute("DELETE FROM spans WHERE path=?", (file.name,))
+        db.execute("DELETE FROM files WHERE path=?", (file.name,))
         db.execute(
-            "INSERT OR REPLACE INTO files VALUES(?,?,?,?,?,?,?,?)",
+            "INSERT INTO files VALUES(?,?,?,?,?,?,?,?,?,?)",
             (
                 file.name,
                 digest(file.name),
+                document_key(file.name, revision),
                 file.stamp,
                 file.modified,
                 revision,
                 doc.metadata,
                 json.dumps(doc.links, ensure_ascii=False),
                 ", ".join(doc.warnings),
+                json.dumps(
+                    [
+                        [len(block.text), block.location, block.section, block.kind]
+                        for block in doc.blocks
+                    ],
+                    ensure_ascii=False,
+                ),
             ),
         )
         title = projection(file.name)
         properties = projection(doc.metadata + " " + " ".join(doc.links))
         for part in passages(doc):
+            text = encoder_input(part.section, part.text)
+            fingerprint = hashlib.sha256(text.encode()).digest()
+            db.execute(
+                "INSERT OR IGNORE INTO vectors(input_hash) VALUES(?)", (fingerprint,)
+            )
             cursor = db.execute(
                 "INSERT INTO "
-                "spans(path,start,body,location,section,kind) VALUES(?,?,?,?,?,?)",
+                "spans(path,start,body,location,section,kind,input_hash) "
+                "VALUES(?,?,?,?,?,?,?)",
                 (
                     file.name,
                     part.start,
@@ -116,6 +147,7 @@ def replace(db: sqlite3.Connection, file: File, revision: str, doc: Document) ->
                     part.location,
                     part.section,
                     part.kind,
+                    fingerprint,
                 ),
             )
             db.execute(
@@ -132,34 +164,51 @@ def replace(db: sqlite3.Connection, file: File, revision: str, doc: Document) ->
 
 
 def reconcile(db: sqlite3.Connection, source: Source, stop: Event) -> None:
-    existing = dict(db.execute("SELECT path,stamp FROM files"))
-    changed: list[File] = []
+    existing = {
+        name: (stamp, revision)
+        for name, stamp, revision in db.execute("SELECT path,stamp,revision FROM files")
+    }
+    changed: list[tuple[File, str | None]] = []
     for file in inventory(source.root):
         if stop.is_set():
             return
-        if existing.pop(file.name, None) != file.stamp:
-            changed.append(file)
-    if not changed and not existing:
+        previous = existing.pop(file.name, None)
+        if previous is None or previous[0] != file.stamp:
+            changed.append((file, previous[1] if previous else None))
+    if (
+        not changed
+        and not existing
+        and not db.execute("SELECT 1 FROM removed LIMIT 1").fetchone()
+    ):
         with db:
             db.execute("UPDATE status SET scanning=0,error='' WHERE scanning=1")
         return
     with db:
         db.execute("UPDATE status SET scanning=1,error=''")
-    for file in changed:
+    for file, previous_revision in changed:
         if stop.is_set():
             return
         path = source.checked_file(file.name)
         raw = path.read_bytes()
         revision = hashlib.sha256(raw).hexdigest()
-        try:
-            document = extract(path, raw)
-        except Exception as error:
-            # Parser exceptions may include private source text.
-            document = Document(
-                [], warnings=(f"Extraction failed ({type(error).__name__})",)
-            )
+        document = None
+        if revision != previous_revision:
+            try:
+                document = extract(path, raw)
+            except Exception as error:
+                # Parser exceptions may include private source text.
+                document = Document(
+                    [], warnings=(f"Extraction failed ({type(error).__name__})",)
+                )
         if file != File.inspect(source.root, path):
             raise OSError(f"Archive file changed during indexing: {file.name}")
+        if document is None:
+            with db:
+                db.execute(
+                    "UPDATE files SET stamp=?,modified=? WHERE path=?",
+                    (file.stamp, file.modified, file.name),
+                )
+            continue
         replace(db, file, revision, document)
     if not source.root.is_dir() or source.root.is_symlink():
         raise OSError(f"Unavailable archive source: {source.alias}")
@@ -167,26 +216,34 @@ def reconcile(db: sqlite3.Connection, source: Source, stop: Event) -> None:
         if existing:
             db.executemany("DELETE FROM spans WHERE path=?", ((p,) for p in existing))
             db.executemany("DELETE FROM files WHERE path=?", ((p,) for p in existing))
+        # Delay collection until copies and renames in this scan have claimed vectors.
+        db.execute(
+            "DELETE FROM vectors WHERE input_hash IN (SELECT input_hash FROM removed) "
+            "AND NOT EXISTS (SELECT 1 FROM spans "
+            "WHERE spans.input_hash=vectors.input_hash)"
+        )
+        db.execute("DELETE FROM removed")
         db.execute("UPDATE status SET scanning=0,error=''")
 
 
 def embed_batch(db: sqlite3.Connection) -> bool:
     """Only the source owner consumes the durable set of unembedded passages."""
+    # Dynamic INT8 inference is sensitive to batch composition. Preserve the
+    # original passage order on a fresh build, including across restarts.
     rows = db.execute(
-        "SELECT id,section,body FROM spans WHERE embedding IS NULL ORDER BY id LIMIT 12"
+        """SELECT v.input_hash,s.section,s.body FROM vectors v JOIN spans s
+           ON s.id=(SELECT id FROM spans WHERE input_hash=v.input_hash LIMIT 1)
+           WHERE v.embedding IS NULL ORDER BY v.id LIMIT 12"""
     ).fetchall()
     if not rows:
         return False
     from .vectors import encoder
 
-    texts = [
-        f"{section[:180]}\n{body}" if section and section not in body else body
-        for _, section, body in rows
-    ]
+    texts = [encoder_input(section, body) for _, section, body in rows]
     vectors = encoder().encode(texts)
     with db:
         db.executemany(
-            "UPDATE spans SET embedding=? WHERE id=?",
+            "UPDATE vectors SET embedding=? WHERE input_hash=?",
             (
                 (vector.tobytes(), row[0])
                 for row, vector in zip(rows, vectors, strict=True)

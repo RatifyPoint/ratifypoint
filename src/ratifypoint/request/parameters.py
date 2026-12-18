@@ -1,7 +1,6 @@
 """Validated operation inputs. Protocol envelopes never reach these contracts."""
 
 from dataclasses import dataclass
-from datetime import date
 from pathlib import Path
 
 from ..model.form import KINDS, STATES
@@ -163,14 +162,14 @@ class DisconnectStoreParams:
 
 
 @dataclass(frozen=True)
-class ArchiveParams(StoreSelection):
-    alias: str
-    path: Path | None
+class ExtractionParams(StoreSelection):
+    request: dict[str, JSONValue]
 
 
 @dataclass(frozen=True)
-class ReportParams:
-    since: date
+class ArchiveParams(StoreSelection):
+    alias: str
+    path: Path | None
 
 
 @dataclass(frozen=True)

@@ -4,7 +4,6 @@ from datetime import date
 
 from ..delivery import Context, path_context, start_context
 from ..delivery.context import ContextResponse, start_delivery
-from ..delivery.receipt import DeliveryReceipt
 from ..logging import LogCollector
 from ..request.context import RequestContext
 from ..request.parameters import GetContextParams
@@ -39,9 +38,6 @@ def get_context(
         groups.setdefault((target, personal), []).append(relative)
 
     blocks = []
-    versions: dict[str, str] = {}
-    complete = True
-    has_files = False
     for (target, personal), relative_paths in groups.items():
         workspace = ctx.workspace
         if target != ctx.project or personal != workspace.personal_scope.includes(
@@ -55,21 +51,8 @@ def get_context(
             blocks.append(start_context(context))
         files = [path for path in relative_paths if path != "."]
         if files:
-            has_files = True
-            body, receipt = path_context(context, files)
-            blocks.append(body)
-            complete = (
-                complete
-                and receipt.complete
-                and all(
-                    versions.get(identity, digest) == digest
-                    for identity, digest in receipt.records.items()
-                )
-            )
-            versions.update(receipt.records)
-    if has_files:
-        blocks.append(DeliveryReceipt(versions, complete).text() + "\n")
-    log.bind(path_groups=len(groups), scoped_versions=len(versions), complete=complete)
+            blocks.append(path_context(context, files))
+    log.bind(path_groups=len(groups))
     return ContextResponse("\n".join(blocks), {})
 
 

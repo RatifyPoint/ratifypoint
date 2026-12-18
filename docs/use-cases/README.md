@@ -92,9 +92,10 @@ Distribute the updated records through the team's usual review process.
 ### 11. Investigate a recurring mistake
 
 An export broke again. Start with the rule's author and version history.
-Then inspect the editor's local delivery report. If the current version
-reached the client before the edit, review how the code used it. If evidence
-is missing, check the branch, store, file scope and log coverage first.
+Inspect the context for the affected file in the relevant checkout.
+Check the branch, store, scope and exceptions. If the original session
+is available, review the guidance the agent received before editing and
+compare the result with the requirements in force at that time.
 
 ### 12. Decide whether shared knowledge pays for itself
 
@@ -103,4 +104,4 @@ accepted changes, track time spent briefing agents, correcting work, reviewing
 code and maintaining rules. Combine that with model usage from your provider.
 Compare total cost per accepted change and count defects that reached users.
 
-[Share standards and evaluate costs](../organization.md) · [Understand delivery evidence](../privacy.md#what-can-a-delivery-report-show)
+[Share standards and evaluate costs](../organization.md) · [Inspect applicable guidance](../privacy.md#how-can-i-inspect-applicable-guidance)

@@ -6,16 +6,15 @@ from ..model.form import FORM, HEAD, KIND_FIELDS, TAIL, Field
 
 # What each kind is for.
 KIND_MEANINGS = {
-    "rule": "what is required or forbidden",
+    "rule": "an explicit requirement or prohibition",
     "recommendation": "what is advisable; deviating needs a reason",
-    "decision": "a decision that was made, not an architectural one (that is adr)",
+    "decision": "a choice made, including architecture without a complete ADR",
     "adr": "the statement is the architecture decision, with context, options "
     "and consequences in the other fields",
     "fact": "what is true about the project",
     "risk": "what can go wrong and what to know in advance",
     "procedure": "how to do something, step by step",
-    "question": "the statement is the open question. Say what to do until "
-    "it is answered",
+    "question": "an unresolved issue. No implicit permission to proceed",
     "profile": "one entity's current parameters, access method and "
     "operating restrictions",
 }
@@ -29,7 +28,8 @@ MEANINGS = {
     'or .gitignore pattern like "**/docs/". Use "." for the current project or "./" '
     'for all consumers of this store. No "!"',
     "exclusions": "paths or patterns where it does not apply",
-    "areas": "topic labels for search; they do not change where it applies",
+    "areas": "reuse matching labels from context for discovery beyond paths; "
+    "add a label for a distinct topic. Labels do not change applicability",
     "additions": "examples, explanations, code; shown only by get_record",
     "effective_from": "applies from this date (for a fact: true from)",
     "effective_until": "applies until this date (for a fact: true until)",
@@ -50,8 +50,8 @@ MEANINGS = {
     "chosen_option": "the option chosen",
     "rationale": "why it was chosen",
     "consequences": "{positive: [...], negative: [...]}",
-    "known_how": "how it is known: verified (read in a file or measured), "
-    "user-stated, agent-inferred or assumption",
+    "known_how": "how it is known: verified (checked directly), user-stated, "
+    "source-stated (reported by a document), agent-inferred or assumption",
     "observed_at": "when it was checked or measured",
     "key": "a key such as python.version; facts with one key and different values "
     "are marked as conflicting",
@@ -77,6 +77,10 @@ MEANINGS = {
 }
 
 KIND_RULES = {
+    "risk": "Include impact and likelihood only if known.",
+    "procedure": "Give steps, plus trigger and expected result when known.",
+    "question": "Only include interim instructions if explicit. Ask if blocked, "
+    "otherwise continue independent work.",
     "adr": "Set exactly one of options (2 or more, each with non-empty pros and "
     "cons) and no_alternatives_because. consequences need at least one positive "
     "and one negative.",
@@ -101,6 +105,7 @@ EXAMPLES: dict[str, dict[str, object]] = {
         "type": "required",
         "title": "Run tests with make test",
         "statement": "Run the tests with make test.",
+        "areas": ["testing"],
         "scopes": ["."],
     },
     "recommendation": {
@@ -108,12 +113,14 @@ EXAMPLES: dict[str, dict[str, object]] = {
         "title": "Small pull requests",
         "statement": "Keep pull requests under 400 changed lines.",
         "when_to_deviate": "Generated code.",
+        "areas": ["reviews"],
         "scopes": ["."],
     },
     "decision": {
         "kind": "decision",
         "title": "Catalog cache TTL",
         "statement": "The catalog cache keeps entries for 10 minutes.",
+        "areas": ["catalog"],
         "scopes": ["services/catalog/"],
     },
     "adr": {
@@ -129,6 +136,7 @@ EXAMPLES: dict[str, dict[str, object]] = {
         "chosen_option": "OpenSearch",
         "rationale": "Reindexes without downtime.",
         "consequences": {"positive": ["No downtime"], "negative": ["Second store"]},
+        "areas": ["search"],
         "scopes": ["app/search/"],
     },
     "fact": {
@@ -139,6 +147,7 @@ EXAMPLES: dict[str, dict[str, object]] = {
         "observed_at": "2026-09-26",
         "key": "python.version",
         "value": "3.12",
+        "areas": ["python"],
         "scopes": ["."],
     },
     "risk": {
@@ -148,6 +157,7 @@ EXAMPLES: dict[str, dict[str, object]] = {
         "likelihood": "medium",
         "impact": "high",
         "mitigation": "Warm up the new index first.",
+        "areas": ["search"],
         "scopes": ["app/search/"],
     },
     "procedure": {
@@ -157,6 +167,7 @@ EXAMPLES: dict[str, dict[str, object]] = {
         "trigger": "GeoNames needs an update.",
         "steps": ["Build the new index.", "Warm it up.", "Switch the alias."],
         "expected_result": "The alias points to the new index.",
+        "areas": ["search"],
         "scopes": ["app/search/"],
     },
     "question": {
@@ -164,6 +175,7 @@ EXAMPLES: dict[str, dict[str, object]] = {
         "title": "Replace the country by address?",
         "statement": "May the pipeline replace an existing country by the address?",
         "until_answered": "Keep the existing country.",
+        "areas": ["geography"],
         "scopes": ["app/geo/"],
     },
     "profile": {
@@ -180,6 +192,7 @@ EXAMPLES: dict[str, dict[str, object]] = {
             "memory": {"bytes": 134721630208},
             "restrictions": ["Development workloads only."],
         },
+        "areas": ["infrastructure"],
         "scopes": ["."],
     },
 }
@@ -188,7 +201,13 @@ EXAMPLES: dict[str, dict[str, object]] = {
 def form_text(kinds: list[str], language: str | None) -> str:
     """Explain how to divide knowledge, then show fields, rules and examples."""
     kinds = list(dict.fromkeys(kinds))
-    guidance = "Separate independently reusable knowledge."
+    guidance = (
+        "Separate independently reusable knowledge. What is true now, what "
+        "was decided, what is binding and what is still open? Use related for "
+        "connections. Save a single obligation once as a rule. Choose the narrowest "
+        "scope for future use, inspecting relevant paths if needed. Use areas "
+        "when the topic is identifiable. Do not infer missing details."
+    )
     if {"profile", "procedure", "fact"}.intersection(kinds):
         guidance += (
             " Profiles hold current entity details. Keep steps with their safeguards. "

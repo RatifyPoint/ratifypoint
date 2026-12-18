@@ -1,6 +1,6 @@
 """Per-operation identity, input and resolved project state."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from functools import cached_property
 from pathlib import Path
@@ -12,20 +12,20 @@ from ..storage.author import Author
 from ..storage.project import DEFAULT
 from ..storage.workspace import Workspace
 from . import CommandError
-from .parameters import ReportParams, StoreSelection
+from .parameters import StoreSelection
 
+Q = TypeVar("Q")
 P = TypeVar("P", covariant=True)
 
 
 @dataclass(frozen=True)
 class Window:
-    """Complete proposal and allowed choices for a direct user decision."""
+    """A proposal with ordered answer codes and labels, or a free-text request."""
 
     text: str
-    options: tuple[str, ...]
-    question: str
+    options: Mapping[str, str]
+    title: str
     details: str = ""
-    field: str | None = None
 
 
 @dataclass(frozen=True)
@@ -54,6 +54,20 @@ class RequestContext(Generic[P]):
     params: P
     ask: Ask | None
 
+    def with_params(self, params: Q) -> "RequestContext[Q]":
+        """Use the same author and direct user channel for a derived operation."""
+        return RequestContext(
+            self.request_id,
+            self.source,
+            self.operation,
+            self.client,
+            self.cwd,
+            self.home,
+            self.author,
+            params,
+            self.ask,
+        )
+
     @cached_property
     def user(self) -> UserSettings:
         return UserSettings.for_home(self.home)
@@ -68,9 +82,6 @@ class RequestContext(Generic[P]):
 
     def open_workspace(self) -> Workspace:
         """Resolve from disk, including when rechecking a confirmed destination."""
-        if isinstance(self.params, ReportParams):
-            project = Project.discover(self.cwd)
-            return Workspace.open(project.root, self.user, project=project)
         workspace = Workspace.open(self.cwd, self.user)
         if not isinstance(self.params, StoreSelection) or self.params.store is None:
             return workspace

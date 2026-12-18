@@ -5,36 +5,72 @@ import re
 import unicodedata
 from collections import Counter
 from collections.abc import Iterator
+from dataclasses import dataclass
 
 from ...knowledge import Lifecycle
 from ...model.form import FORM, Record
+from ...model.topics import topic_key, topics
 
 LIMIT = 50
 
 
-def ranked_records(
-    lifecycle: Lifecycle, query: str, kinds: list[str], states: list[str]
-) -> tuple[list[Record], int, set[str]]:
-    """Select and rank visible record versions, preserving existing tie breaks."""
-    words = set(_words(query))
-    if query.strip() and not words:
-        return [], 0, set()
+@dataclass(frozen=True)
+class RecordMatches:
+    """Exact topic membership and ranked textual matches are disjoint."""
+
+    topic: list[Record]
+    other: list[Record]
+    remaining: int
+    filenames: set[str]
+
+
+def _ordered(
+    lifecycle: Lifecycle, words: set[str], kinds: list[str], states: list[str]
+) -> list[Record]:
     candidates = [
         record
         for record in lifecycle.records
         if (not kinds or record["kind"] in kinds)
         and lifecycle.states[record["id"]] in (states or ["active"])
     ]
-    found = _rank(candidates, words) if words else candidates
-    if not found:
+    if words:
+        return _rank(candidates, words)
+    return sorted(
+        candidates,
+        key=lambda record: (record["created_at"], record["id"]),
+        reverse=True,
+    )
+
+
+def ranked_records(
+    lifecycle: Lifecycle, query: str, kinds: list[str], states: list[str]
+) -> tuple[list[Record], int, set[str]]:
+    """Return the lexical candidate pool used for matching extraction claims."""
+    words = set(_words(query))
+    if query.strip() and not words:
         return [], 0, set()
-    if not words:
-        found.sort(
-            key=lambda record: (record["created_at"], record["id"]), reverse=True
-        )
+    found = _ordered(lifecycle, words, kinds, states)
     shown = found[:LIMIT]
-    exact = _exact_filename_matches(query.strip(), shown)
-    return shown, len(found) - len(shown), exact
+    return shown, len(found) - len(shown), _exact_filename_matches(query.strip(), shown)
+
+
+def topic_matches(
+    lifecycle: Lifecycle, query: str, kinds: list[str], states: list[str]
+) -> RecordMatches:
+    """Apply a separate budget to ordinary matches only after topic selection."""
+    key = topic_key(query)
+    words = set(_words(query))
+    found = _ordered(lifecycle, words, kinds, states)
+    tagged = []
+    other = []
+    for record in found:
+        if key and key in topics(record):
+            tagged.append(record)
+        elif not key or words:
+            other.append(record)
+    shown = other[:LIMIT]
+    exact = _exact_filename_matches(query.strip(), [*tagged, *shown])
+    return RecordMatches(tagged, shown, len(other) - len(shown), exact)
 
 
 def _exact_filename_matches(query: str, shown: list[Record]) -> set[str]:

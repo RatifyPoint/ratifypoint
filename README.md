@@ -24,7 +24,7 @@ that cost them or their team the most time in the past year.
 
 ## Quick start
 
-> **Upgrading?** Version 2026.12.3 reads 2026.12.2 stores without migration. If you use 2026.12.1, upgrade everyone who shares a store before writing new records. Clients on 2026.12.1 cannot read the new author fields. Projects on 2026.12.0 or earlier still need a separate migration. Read the [upgrade guide](https://github.com/RatifyPoint/ratifypoint/blob/main/docs/installation.md#existing-projects) before installing.
+> **Upgrading?** This release removes `ratifypoint report`. Version 2026.12.3 stores need no migration. Upgrade teammates before sharing records with new fields. See the [compatibility and rollback guide](https://github.com/RatifyPoint/ratifypoint/blob/main/docs/installation.md#existing-projects) before installing.
 
 You need Python 3.11+, [uv](https://docs.astral.sh/uv/getting-started/installation/)
 and either [Codex CLI](https://developers.openai.com/codex/cli/) or
@@ -51,8 +51,8 @@ example rule stays separate from your work.
 > Count an order as a sale only when delivered, because paid orders can still
 > be cancelled.
 
-Review the wording, destination and scope. Choose **Yes** to save,
-**Change** to request a correction, or **Skip** to leave it unsaved.
+Review the wording, destination and scope. Choose **Save**, **Request changes**
+or **Skip**. Only **Save** writes the rule.
 
 **4. Try a fresh chat in the same folder.** Use the same client or switch
 to another connected client on this computer. Leave the rule out of your request.
@@ -86,7 +86,7 @@ destination. [Everyday guide and confirmation example](https://github.com/Ratify
 | [You](https://github.com/RatifyPoint/ratifypoint/blob/main/docs/use-cases/README.md#for-you) | Return to code months later and find out why a seemingly redundant check is there. |
 | [Your agents](https://github.com/RatifyPoint/ratifypoint/blob/main/docs/use-cases/README.md#for-agents) | Give parallel agents the same API contract while keeping export rules out of unrelated UI work. |
 | [Your team](https://github.com/RatifyPoint/ratifypoint/blob/main/docs/use-cases/README.md#for-teams) | Give a new hire and their agent access to project decisions from the first assignment. |
-| [Your company](https://github.com/RatifyPoint/ratifypoint/blob/main/docs/use-cases/README.md#for-companies) | Share standards across repositories and investigate whether the current rules reached a client before an edit. |
+| [Your company](https://github.com/RatifyPoint/ratifypoint/blob/main/docs/use-cases/README.md#for-companies) | Share standards across repositories and compare changes against the applicable rules. |
 
 ## How it works
 
@@ -122,6 +122,19 @@ Installation includes the multilingual model for offline search. Use double
 quotes for an exact phrase. Reading a quotation checks that the file still
 matches the indexed revision. [Formats and indexing progress](https://github.com/RatifyPoint/ratifypoint/blob/main/docs/REFERENCE.md#archive)
 
+### Extract knowledge from the archive (experimental)
+
+Ask your agent to “Extract the decisions and outstanding questions from
+`Calls/Monday.md` in the connected `team` vault, store `default`. Check
+them against the current project and show me the proposed changes.”
+Indexing alone never starts extraction. Your agent reviews the material in
+batches, which uses model tokens and can miss or misinterpret decisions. The archive file
+stays in place. Review the evidence, dates, conditions and paths in each
+confirmation dialog. Only approved changes enter project memory.
+
+[Extraction and review](https://github.com/RatifyPoint/ratifypoint/blob/main/docs/REFERENCE.md#archive-extraction) explains how
+to resume a run, handle changed sources and work with the CLI.
+
 ## Share records with your team
 
 [Create a team store](https://github.com/RatifyPoint/ratifypoint/blob/main/docs/team-setup.md) and ask your agent to save the
@@ -135,9 +148,9 @@ RatifyPoint keeps records in local files. You choose what to share through
 Git or another sync tool. Your AI client can send context to its model
 provider. Keep secrets out of records and connected sources.
 
-`ratifypoint report` checks local logs for evidence that a client received
-the current file or folder rules before an edit. Review the work itself to
-check whether the agent followed them. [What the report covers](https://github.com/RatifyPoint/ratifypoint/blob/main/docs/privacy.md)
+Use `ratifypoint get_context path/to/file` to inspect the guidance that
+applies to a file now. Review the actual change against the relevant
+conditions and exceptions. [Storage and privacy](https://github.com/RatifyPoint/ratifypoint/blob/main/docs/privacy.md)
 
 ## Guides
 

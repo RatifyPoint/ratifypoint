@@ -8,7 +8,7 @@ from importlib.resources import files
 from pathlib import Path
 
 # Bump for changes to extraction, token projections or the serialized index.
-INDEX_VERSION = "2"
+INDEX_VERSION = "4"
 
 
 def digest(text: str) -> str:

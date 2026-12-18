@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ratifypoint"
-version = "2026.12.3"
+version = "2026.12.4"
 description = "Share approved project rules and decisions across Codex CLI, Claude Code, and your team."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -29,6 +29,7 @@ dependencies = [
   "onnxruntime>=1.23,<2",
   "python-calamine>=0.4,<1",
   "pypdf>=6,<8",
+  "pydantic>=2.11,<3",
   "ratifypoint-embeddings==1.0.0",
   "tokenizers>=0.22,<0.24",
   "watchfiles>=1.1,<2",
@@ -55,6 +56,9 @@ package-dir = {"" = "src"}
 
 [tool.uv.sources]
 ratifypoint-embeddings = { path = "packages/embeddings" }
+
+[tool.setuptools.package-data]
+"ratifypoint.services.extraction.pipelines.discover" = ["prompt.md"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

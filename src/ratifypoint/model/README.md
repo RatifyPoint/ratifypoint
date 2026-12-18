@@ -16,6 +16,7 @@ The nine record kinds, their fields, the form check, ids and where a record appl
 
 - **`FORM`** is one table: each field has a type, whether it is required, a limit, allowed values and nested fields. The check walks it recursively; `get_record_form` reads the same table. Rules over several fields are checked after it: an ADR has exactly one of `options` (2+) and `no_alternatives_because`; a verified fact has `observed_at`; a profile's `entity_type` is lower case; dates are in order.
 - **The check** collects every error at once. A field the kind does not have is an error with the closest name as a hint, `source` included; a service field (`id`, `author`, `knowledge_hash`, …) is an error "set by RatifyPoint".
+- **Archive evidence** is a service field. `provenance.py` validates the citation range, source revision and references behind changed fields. Retiring a record preserves its creation evidence.
 - **Legacy fields** (`LEGACY_FIELDS`: `source`) are those of records saved by earlier versions: storage keeps them as they are, nothing reads them.
 - **Paths** in scopes and exclusions are from the project root; an absolute path or `..` is an error.
 - **Not checked here:** that paths exist, links to other records, secrets, repeats, whether the project is set up — the commands check them.

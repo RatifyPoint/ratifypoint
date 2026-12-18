@@ -23,6 +23,7 @@ def create(
     producer: str | None,
     confirmation: str,
     replaces: list[Record] | None = None,
+    provenance: dict[str, object] | None = None,
 ) -> Record:
     """Store a new record: id, author, time and the fingerprint of the knowledge
     are set here."""
@@ -35,6 +36,8 @@ def create(
     saved["created_at"] = now()
     saved["state"] = "active"
     saved["replaces"] = [previous["id"] for previous in replaces] if replaces else None
+    if provenance:
+        saved["provenance"] = provenance
     saved["knowledge_hash"] = knowledge_hash(saved)
     saved["marks"] = {
         "related_review": related_snapshot(
@@ -70,6 +73,7 @@ def retire(
     confirmation: str,
     replaced_by: str | None = None,
     answered_by: str | None = None,
+    provenance: dict[str, object] | None = None,
 ) -> None:
     """Change the state of a record, with who, when and how."""
     changed = {
@@ -81,6 +85,7 @@ def retire(
             "by": author.as_record(store),
             "at": now(),
             "confirmation": confirmation,
+            **({"provenance": provenance} if provenance else {}),
         },
     }
     write_record(store.records, changed)

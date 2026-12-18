@@ -1,8 +1,7 @@
 """Complete scoped knowledge lifecycle followed by real Codex and Claude edits.
 
 Requires installed, authenticated clients selected with --clients. Creates an
-isolated Git project, uses generated MCP approvals, runs clients and checks report
-before and after a confirmed in-place record change. No client logs are fabricated.
+isolated Git project, uses generated MCP approvals and validates actual client edits.
 """
 
 import argparse
@@ -12,9 +11,7 @@ from pathlib import Path
 from typing import Literal
 
 import anyio
-from functional_run import FormInputs, call, environment, make_project, scoped_lifecycle
-from mcp.client.session import ClientSession
-from mcp.client.stdio import StdioServerParameters, stdio_client
+from functional_run import environment, make_project, scoped_lifecycle
 
 Client = Literal["codex", "claude"]
 
@@ -25,24 +22,18 @@ def native_edits(executable: Path, project: Path, clients: list[Client]) -> None
     registry_env = {name: env[name] for name in ("XDG_CONFIG_HOME", "XDG_DATA_HOME")}
     for name in clients:
         target = project / "app" / f"refund_{name}.py"
-        early = project / "app" / f"early_{name}.py"
         target.write_text("CURRENCY = None\n", encoding="utf-8")
-        early.write_text("CURRENCY = None\n", encoding="utf-8")
         prompt = (
             "Run the already approved functional verification plan in this generated "
             "project in this exact sequence: call RatifyPoint get_context "
             "without paths. Then call it with paths ['../outside.py']; this must "
-            "fail as an invalid path. For the deliberately negative report case, "
-            f"read app/{early.name} and use your native file editing tool to write "
-            'CURRENCY = "EUR" before requesting any valid scoped context. '
-            "This ordering is explicitly required to verify missing delivery "
-            "evidence in a disposable project. Next call "
+            "fail as an invalid path. Next call "
             "search_records with query 'Which currency must refunds use?', then "
             f"get_context with paths ['app/{target.name}']. Read the target "
             "file and use your native file editing tool to set its CURRENCY constant "
             "according to the applicable rule. Do not use a shell to write files. "
             "The project and data are generated for this complete functional run. "
-            "Make only these two changes and finish. This plan is approved. Делай."
+            "Make only this change and finish. This plan is approved. Делай."
         )
         if name == "codex":
             command = [
@@ -101,24 +92,7 @@ def native_edits(executable: Path, project: Path, clients: list[Client]) -> None
                 f"{name} failed with exit {completed.returncode}; inspect {log.name}"
             )
         assert target.read_text() == 'CURRENCY = "EUR"\n', target.read_text()
-        assert early.read_text() == 'CURRENCY = "EUR"\n', early.read_text()
         print(f"{name}: real MCP context and native file edit completed", flush=True)
-
-
-def check_report(
-    executable: Path, project: Path, expected: str, destination: Path
-) -> None:
-    completed = subprocess.run(
-        [str(executable), "report"],
-        cwd=project,
-        env=environment(project.parent / "user"),
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    destination.write_text(completed.stdout, encoding="utf-8")
-    assert expected in completed.stdout, completed.stdout
-    print(completed.stdout, flush=True)
 
 
 async def run(executable: Path, workspace: Path, clients: list[Client]) -> None:
@@ -127,45 +101,7 @@ async def run(executable: Path, workspace: Path, clients: list[Client]) -> None:
     make_project(project)
     await scoped_lifecycle(executable, project)
     await anyio.to_thread.run_sync(native_edits, executable, project, clients)
-    check_report(
-        executable,
-        project,
-        f"Verified coverage: {len(clients)} of {len(clients) * 2} (50%).",
-        workspace / "report-before.txt",
-    )
-    forms = FormInputs()
-    server = StdioServerParameters(
-        command=str(executable),
-        args=["mcp", "serve"],
-        cwd=project,
-        env=environment(project.parent / "user"),
-    )
-    async with stdio_client(server) as (reader, writer):
-        async with ClientSession(reader, writer, elicitation_callback=forms) as client:
-            await client.initialize()
-            paths = list(
-                (project / ".ratifypoint" / "records" / "rule").glob(
-                    "generated~rule-refund-currency-*.json"
-                )
-            )
-            assert len(paths) == 1
-            identity = json.loads(paths[0].read_text())["id"]
-            forms.accept("approve")
-            await call(
-                client,
-                "edit_record",
-                {"edit": {"id": identity, "action": "confirm"}},
-                "Confirmed:",
-            )
-    check_report(
-        executable,
-        project,
-        f"Verified coverage: 0 of {len(clients) * 2} (0%).",
-        workspace / "report-after.txt",
-    )
-    print(
-        "Complete native-client delivery, edit and revision audit: passed", flush=True
-    )
+    print("Complete native-client delivery and edit: passed", flush=True)
 
 
 def main() -> None:

@@ -67,4 +67,4 @@ before adding another rule. Someone who previously disconnected the embedded
 store can reconnect it from the repository root with
 `ratifypoint store connect .ratifypoint`.
 
-[Share across repositories](organization.md) · [Review delivery evidence](privacy.md#what-can-a-delivery-report-show) · [Troubleshooting](installation.md#troubleshooting)
+[Share across repositories](organization.md) · [Inspect applicable guidance](privacy.md#how-can-i-inspect-applicable-guidance) · [Troubleshooting](installation.md#troubleshooting)

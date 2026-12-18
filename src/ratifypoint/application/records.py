@@ -21,6 +21,7 @@ from ..storage.files import RecoveryError, snapshot
 from ..storage.project import DEFAULT
 from ..storage.workspace import Workspace
 from .archive import visible_sources
+from .identities import RecordIds
 
 
 def read_workspace(
@@ -56,7 +57,7 @@ def get_record(
         details=params.details,
         history=params.history,
     )
-    archive_ids = {key for key in params.ids if "~archive-" in key}
+    archive_ids = [key for key in params.ids if search.is_archive(key)]
     if archive_ids and (params.history or params.fields is not None):
         raise CommandError("fields and history apply to confirmed records only.")
     sources = visible_sources(ctx.user, ctx.workspace) if archive_ids else []
@@ -66,10 +67,12 @@ def get_record(
         else ([], list(ctx.workspace.problems))
     )
     by_id = {record["id"]: record for record in records}
+    aliases = RecordIds(by_id)
+    ids = [aliases.resolve(key) for key in params.ids]
     errors = [
         f'ids[{number}]: record "{identity}" does not exist. '
         "Fix: use an id from get_context or search_records."
-        for number, identity in enumerate(params.ids, start=1)
+        for number, identity in enumerate(ids, start=1)
         if identity not in by_id and identity not in archive_ids
     ]
     if errors:
@@ -77,23 +80,20 @@ def get_record(
     lifecycle = Lifecycle(records, date.today().isoformat())
     log.bind(records_found=len(params.ids))
     if params.fields is None:
-        texts = []
-        for key in params.ids:
-            if key in archive_ids:
-                try:
-                    reading = search.read(sources, key)
-                except (OSError, ValueError) as exc:
-                    raise CommandError(
-                        f"Cannot read archive reference {key}: {exc}"
-                    ) from exc
-                texts.append(reading_text(key, reading))
-            else:
-                texts.append(
-                    record_text(by_id[key], lifecycle, params.details, params.history)
-                )
+        texts = [
+            record_text(by_id[key], lifecycle, params.details, params.history)
+            for key in ids
+            if key in by_id
+        ]
+        if archive_ids:
+            try:
+                readings = search.read_many(sources, archive_ids)
+            except (OSError, ValueError) as exc:
+                raise CommandError(f"Cannot read archive reference: {exc}") from exc
+            texts.append(reading_text(readings))
         return "\n".join(texts) + _told(problems)
     selected = []
-    for identity in params.ids:
+    for identity in ids:
         values = {}
         for pointer in params.fields:
             try:
@@ -123,15 +123,15 @@ def search_records(ctx: RequestContext[SearchRecordsParams], log: LogCollector) 
     if not params.kinds or any(k != "archive" for k in params.kinds):
         records, problems = read_workspace(ctx.workspace, log)
         lifecycle = Lifecycle(records, date.today().isoformat())
-        shown, remaining, exact = search.ranked_records(
+        matches = search.topic_matches(
             lifecycle, params.query, list(params.kinds), list(params.states)
         )
-        parts.append(search_text(lifecycle, shown, remaining, exact, params.query))
+        parts.append(search_text(lifecycle, matches, params.query))
     if params.includes_archive:
         sources = visible_sources(ctx.user, ctx.workspace)
         found = search.search(sources, params.query, params.archive_offset)
         if found.hits or found.warnings or "archive" in params.kinds:
-            parts.append(archive_text(found, params.query, params.archive_offset))
+            parts.append(archive_text(found))
     return "\n".join(parts) + _told(problems)
 
 
