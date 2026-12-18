@@ -25,6 +25,21 @@ the store name, such as `default~`.
 
 ![A user approves storing amounts as integer cents. A fresh session retrieves the same rule with its original ID.](images/first-rule.png)
 
+## Change a decision and its consequences together
+
+> The daily delivery moves from 16:00 to 15:30. Check the dispatch instructions
+> and propose the related changes together.
+
+If the trip still takes 45 minutes, check that the departure moves from 15:15
+to 14:45. The travel estimate should stay the same. Choose **Apply all** to
+approve the set, **Request changes** to correct it or **Skip** to leave it out.
+
+Give the effective time when it differs from the time you record a change.
+For example, a change that took effect at 14:00 might only be recorded at 15:20.
+Ask what applied at 14:30 to include the later correction. Ask what had been
+recorded by 14:30 to reconstruct what the team knew at that point. Specify the
+time zone for both times.
+
 ## Choose the scope
 
 The **store** determines where a record lives. The **scope** determines

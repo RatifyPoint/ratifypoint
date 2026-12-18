@@ -1,7 +1,5 @@
 """Connect extraction to visible inputs and the existing one-change approval path."""
 
-from datetime import date
-
 from pydantic import ValidationError
 
 from ..delivery.context import applies_to_paths, whole_project
@@ -12,6 +10,7 @@ from ..model.form import Record
 from ..model.json import JSONValue, json_value
 from ..model.profile import profile_properties
 from ..model.scope import with_stored_paths
+from ..model.time import now
 from ..presentation.window import extraction_details
 from ..request import CommandError
 from ..request.context import RequestContext
@@ -61,7 +60,7 @@ def _memory(store: Store) -> Lifecycle:
     records, problems = snapshot(store)
     if problems:
         raise ValueError("Cannot compare damaged records: " + " ".join(problems))
-    return Lifecycle(records, date.today().isoformat())
+    return Lifecycle(records, now())
 
 
 def _execute(
@@ -228,7 +227,7 @@ def _preview(
             name: whole_project(record, keys) or applies_to_paths(record, [name], keys)
             for name in change.check_paths
         }
-        duplicate = duplicate_of(record, memory.records, memory.today)
+        duplicate = duplicate_of(record, memory.records, memory.at)
         if duplicate and duplicate.record["id"] != change.target:
             view["duplicate"] = duplicate.record["id"]
     return view

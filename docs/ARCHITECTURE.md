@@ -42,7 +42,19 @@ When a file changes, the indexer checks its contents and reuses vectors for unch
 
 ## Extracting from an archive
 
-An explicit `extract_archive` request starts a separate workflow. The calling agent interprets the text. RatifyPoint checks the submitted evidence and tracks drafts in a local journal. Each proposed write uses the same review and approval flow as a direct save or edit. See [archive extraction](REFERENCE.md#archive-extraction) for storage, privacy and restart behavior.
+An explicit `extract_archive` request starts a separate workflow. The calling agent interprets the text. RatifyPoint checks the submitted evidence and tracks drafts in a local journal. Each archive proposal requires its own direct approval. See [archive extraction](REFERENCE.md#archive-extraction) for storage, privacy and restart behavior.
+
+## Reviewing related changes
+
+`services/consistency` finds records affected by a proposed change in one store.
+It checks incoming links, overlapping scopes, matching subjects and wording.
+The agent reviews each candidate and can propose exact edits to text or steps.
+An open question pauses the whole set. The user sees the proposed changes together.
+The store rechecks the snapshot under lock and journals the confirmed versions together.
+
+The lifecycle resolves effective time and registration time separately.
+See [historical reads](REFERENCE.md#13-service-fields) and
+[the review format](REFERENCE.md#reviewing-related-changes).
 
 ## Saving a record
 

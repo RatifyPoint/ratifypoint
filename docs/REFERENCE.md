@@ -6,9 +6,9 @@ installation and everyday use see the [README](../README.md); for the code see
 
 ## 1. Records
 
-A record is one JSON file. The knowledge comes from the user; the agent fills in
-the fields; RatifyPoint sets the service fields; the user confirms every save and
-every change.
+Each record version lives in its own JSON file. The agent proposes the content.
+RatifyPoint supplies service metadata. The user can approve related changes
+in the same store together.
 
 ### 1.1. Fields of every record
 
@@ -21,7 +21,7 @@ every change.
 | `exclusions` | 0–32 paths or patterns where the record does not apply |
 | `areas` | 0–5 topic tags; they help search and never change where a record applies |
 | `additions` | supporting context and examples, up to 20,000 characters. Search can show a matching excerpt |
-| `effective_from`, `effective_until` | dates; after `effective_until` a record is not delivered; before `effective_from` it is delivered with `Effective from …` |
+| `effective_from`, `effective_until` | inclusive start and exclusive timestamp end, or local calendar dates with an inclusive final day |
 | `question_id` | the open question this record answers; the question counts as closed while the answer is in effect |
 | `related` | 0–10 ids of related records |
 
@@ -35,14 +35,17 @@ Except for open profile JSON values, every other text field holds up to 1,000 ch
 | `recommendation` | — | `when`, `why`, `when_to_deviate` |
 | `decision` | — | `decided_by` |
 | `adr` | `context`, `decision_drivers` (1+), `chosen_option`, `rationale`, `consequences` (`positive` 1+, `negative` 1+); `options` (2+, each `name`, `pros` 1+, `cons` 1+) or `no_alternatives_because` | `decided_by` |
-| `fact` | `known_how`: `verified`, `user-stated`, `source-stated`, `agent-inferred` or `assumption`; `observed_at` when `verified` | `observed_at`, `key`, `value` |
+| `fact` | `known_how`: `verified`, `user-stated`, `source-stated`, `agent-inferred` or `assumption`; `observed_at` date or zoned timestamp when `verified` | `observed_at`, `key`, `value` |
 | `risk` | — | `likelihood`, `impact` (low, medium or high), `mitigation` |
 | `procedure` | `steps` (1–50, up to 500 characters each) | `trigger`, `expected_result`, `preconditions`, `abort_when`, `must_not`, `rollback` |
 | `question` | — | `until_answered`, `resolution_criteria`, `ask` |
 | `profile` | `entity_type` in lower case (`person`, `server`, `environment`, `service`, `site` or your own), `entity_name`, `properties` (a non-empty JSON object; the agent chooses keys and nesting) | — |
 
-`get_record_form` returns the same form for the agent, with a short example and the
-language to write in. Include known details without inventing missing
+`get_record_form` lists common fields once, then the fields and example for
+each requested kind. An asterisk marks required fields. Brackets denote arrays,
+with counts for the array and character limits per element. Request missing
+kinds together and reuse their forms for the same store. Follow its language
+setting. Include known details without inventing missing
 estimates or interim instructions. An open question grants no permission.
 Ask when progress depends on its answer. A choice can be a `decision` even
 when it affects architecture. Reserve `adr` for a documented rationale with
@@ -164,19 +167,41 @@ record in effect answers it — through that record's `question_id` or the quest
 `answered_by` (`edit_record close`); if the answer stops being in effect, the
 question is open again. Future and expired answers do not close it.
 
-**Scheduled replacement.** Saving a replacement immediately records the version
-link, but the predecessor remains current until the replacement's `effective_from`
-(or its creation date, when no later start is set). The predecessor's own
-`effective_until` still applies. The date boundary uses the machine's local date;
-`effective_until` includes that date. Future versions are also delivered, marked
-`Effective from …`, so the agent can distinguish plans from current requirements.
+**Effective time and registration time.** Each approved version has its own
+ID, complete contents, UTC registration timestamp and predecessor links.
+A replacement starts at registration unless the proposal specifies a different
+start or revises a still-scheduled version. To correct the past, give the actual
+start explicitly. A later edit does not inherit a start that has already passed.
 
-If a future version is replaced again, the first successor to take effect retires
-its predecessors. Update the latest pending version to reschedule it. Deleting a
-replacement does not restore an earlier version; restoration requires an explicit
-confirmed action. Full record details and search states show the effective state;
-`get_record` with `/state` returns the stored state with lifecycle warnings.
-This is current-date selection, not a historical or bitemporal query API.
+Use seconds and a zone, e.g. `2026-02-03T09:00:00Z` or
+`2026-02-03T12:00:00+03:00`. The start is inclusive and an end timestamp is
+exclusive. Calendar dates use local midnight. An end date includes that entire
+day. Legacy files retain their original precision.
+
+A scheduled replacement leaves its predecessor current until the first
+successor takes effect, subject to the predecessor's own expiry. Future
+knowledge carries an explicit warning. A deletion does not reactivate an
+earlier version. The user must approve restoration.
+
+**Historical reads.** Suppose a morning decision changed again at 14:00
+and the new terms were registered at 15:20. To reconstruct the information
+available at 14:30, send the following arguments to `get_record`.
+
+```json
+{
+  "ids": ["team~<version>"],
+  "as_of": "2026-02-03T14:30:00Z",
+  "known_at": "2026-02-03T14:30:00Z"
+}
+```
+
+Omitting `known_at` uses current information about the same moment and
+returns the correction. Omitting both times reads the exact version named
+by each ID. A read before a merge can return multiple predecessors. A request
+with no applicable version reports the missing interval. Timestamps resolve
+to seconds. Read by exact ID to distinguish registrations within one second.
+Service edits record prior metadata going forward. Old files cannot recover
+metadata overwritten before this history was available.
 
 ### 1.4. Where a record applies
 
@@ -404,7 +429,7 @@ use query, kinds, archive_offset, states, store, cwd.`
 |---|---|---|
 | `extract_archive` | `request`, `store` | start or continue an explicit extraction, review changes and request direct approval for one proposal |
 | `get_context` | `paths` (0–10) | retrieve missing or outdated context. Omit paths for project-wide records and a count of scoped records. Before editing or creating files, pass only paths that need context. |
-| `get_record` | `ids` (1–20), `details`, `history`, `fields` | read missing or outdated details of a listed or found record, or read its current version before editing. Full records include profile parameters and restrictions. `details` adds metadata, `history` adds version summaries, `fields` selects exact JSON values. |
+| `get_record` | `ids` (1–20), `details`, `history`, `fields`, `as_of`, `known_at` | read missing or outdated details of a listed or found record, or read its current version before editing. Full records include profile parameters and restrictions. `details` adds metadata, `history` adds version summaries, `fields` selects exact JSON values. |
 | `search_records` | `query`, `kinds`, `states`, `archive_offset` | find project knowledge and resource profiles. Returns up to 25 knowledge summaries and 10 archive excerpts within 5,000 characters. Read missing details together with `get_record` |
 | `get_record_form` | `kinds` | before preparing new records or changing fields when the form is not already available; required and optional fields, values, limits, examples and record language; use for a `save_record` or `edit_record` proposal |
 | `save_record` | `record` (one object) | new lasting knowledge the user stated or asked to keep; direct MCP confirmation before saving; returns saved id and contents, a duplicate notice, a skip result or requested corrections |
@@ -424,6 +449,8 @@ fields; these are documented below.
 | `get_record.ids` | required string array | 1–20 record or archive ids from context, search or passage navigation |
 | `get_record.details` | optional boolean | author, timestamps, confirmation, client and lifecycle metadata; defaults to false; cannot be true with `fields` |
 | `get_record.history` | optional boolean | summaries of earlier and later versions; defaults to false; cannot be true with `fields`; read a version by id for its full contents |
+| `get_record.as_of` | optional zoned timestamp | select the effective version of each record |
+| `get_record.known_at` | optional zoned timestamp | registration cutoff with `as_of`, defaults to now |
 | `get_record.fields` | optional string array | non-empty list of RFC 6901 JSON Pointers, e.g. `/properties/memory/bytes`; array indexes start at 0; escape `~` as `~0` and `/` as `~1` in keys; missing paths are errors; do not combine with `details/history`; omit for full records |
 | `search_records.query` | optional string | topic, question, entity or alias. Matches words and meaning. Double quotes require literal phrases. Omit or leave empty for newest first within the selected filters |
 | `search_records.kinds` | optional kind array | include `archive` for sources, omit or pass `[]` for all record kinds and sources |
@@ -461,6 +488,9 @@ Each group preserves that order within its knowledge kinds. Empty queries
 select recent entries.
 
 Summaries include short IDs, statements, conditions, scope and warnings.
+Search and ordinary reads use `.` and relative paths for this checkout.
+The store-wide scope remains `./`. Use `details=true` to see stored paths and
+full link IDs, or `fields` for exact stored values.
 When the match comes from a field outside the summary, a `Match` line can
 show its JSON Pointer and an excerpt. For example, use
 `get_record(ids=["<record-id>"], fields=["/additions"])` to read the rest
@@ -477,8 +507,8 @@ Persistent records and historical references retain their full IDs.
 600 characters each, with coordinates, a store-relative source path, file
 modification time in UTC and available document metadata. The time refers to
 the file. It cannot establish when a decision was made or who approved it.
-A `partial document` label gives the total character count of the extracted
-document. Read the document by ID for complete requirements before acting on
+A label such as `(partial, 9724 chars)` gives the total extracted document
+length. Consecutive excerpts can share a section heading. Read the document by ID for complete requirements before acting on
 an excerpt. A full read includes the local file path.
 Use `search_records(query='release "cutoff time"', kinds=["archive"])`
 to search only the archive. An empty query browses recently modified files.
@@ -564,6 +594,9 @@ Applies to
   • Analytics/src/import/
 ```
 
+**Apply all** approves a related set in one operation. **Skip** cancels
+the entire set. An unresolved question pauses the proposal before confirmation.
+
 **Save** approves a new record. **Request changes** asks for a correction
 without saving. For an edit, review the proposed action before choosing
 **Apply changes**. A replacement shows removed lines with `-` and added lines
@@ -585,10 +618,71 @@ Duplicates return `Already recorded` or direct the agent to `edit_record`.
 A duplicate requiring an update points to `get_record(ids=["<id>"])` before
 proposing the edit; for a profile, it also reminds the agent to send the complete
 properties object while preserving unchanged properties.
-A successful call returns `Saved as <id>` and the saved contents. Send one
-record per call. **Request changes** returns the requested correction for
+A single save returns `Saved as <id>` and the saved contents. Related
+changes can share a review as described below. **Request changes** returns the requested correction for
 a revised proposal. A declined confirmation
 must not be retried unless the user asks.
+
+#### Reviewing related changes
+
+A new record or replacement can return candidates before any confirmation.
+RatifyPoint looks for incoming links to changed versions and their predecessors.
+It also compares subjects in overlapping scopes using fact keys, entity names,
+titles and shared wording. These signals can miss an implicit relationship.
+The agent decides what the proposal implies for each candidate, including
+any changes to derived instructions. If necessary, read full records first.
+
+The response lists every candidate ID and title first. Numbered bodies share
+scope and reason headings. Read the first 2,500 characters without truncation,
+then finish reviewing any remaining candidates. The server keeps the entire
+list. Read supporting notes, tags and links with `get_record` when needed.
+
+Repeat the proposal with a `review` object inside `record` or `edit`. Include
+each candidate exactly once. Omit unused keys.
+
+| Key | Meaning |
+|---|---|
+| `keep` | IDs of records whose content should stay unchanged |
+| `replace` | IDs fully superseded by the primary proposed record |
+| `edit` | map of record IDs to changed fields or exact patches |
+| `hold` | map of record IDs to open questions, pausing the whole proposal |
+| `add` | list of complete related new records in the same store |
+| `entities` | optional search terms used only for this review |
+
+Keep the primary record and its `kind` at the top level of `record` even
+when `review.add` contains several more records. Supply `effective_from`
+when the start is known. An agreement may take effect later than its
+announcement. Use a rule's `when` for an event such as launch if its date
+is still unknown.
+
+For example, moving a meeting also changes when to leave. The journey
+still takes 45 minutes. A single call to `edit_record` can propose both
+changes while leaving the travel estimate alone.
+
+```json
+{
+  "edit": {
+    "id": "team~<meeting>",
+    "action": "replace",
+    "patches": [{"field": "statement", "old": "16:00", "new": "15:30"}],
+    "review": {
+      "keep": ["team~<travel-time>"],
+      "edit": {
+        "team~<route>": {
+          "patches": [{"step": 2, "op": "replace", "text": "Leave at 14:45."}]
+        }
+      }
+    }
+  }
+}
+```
+
+The server validates the resulting records, asks about any newly affected
+candidates and presents the complete set for one direct approval. A skipped
+or unresolved proposal writes nothing. Approval applies only to the reviewed
+versions and current checkout. The store rechecks them under lock and journals
+the set together. No permission carries over to another call. Archive extraction
+retains its own explicit review and single-proposal publication.
 
 ### 3.3. `edit_record`
 
@@ -598,6 +692,14 @@ inside it:
 ```json
 {"edit": {"id": "<id>", "action": "replace", "statement": "New wording."}}
 ```
+
+For partial edits, pass a `patches` array. A text operation names a text
+`field`, a nonempty unique `old` fragment and the exact `new` replacement.
+Matches include whitespace. All fragments refer to the same original version
+and must be disjoint. A step operation uses the original one-based `step`
+and one `op` per step. Specify `text` for `before`, `after` or `replace`.
+Omit it for `remove`. Patching and setting or clearing the same field is
+ambiguous and rejected. Every accepted revision stores its full contents.
 
 There is no `changes` wrapper or `confirm` argument. Identical normalized form
 fields return `Unchanged` without a write or a dialog. Merging records and

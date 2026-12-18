@@ -16,6 +16,7 @@ NOT_HASHED = frozenset(
         "answered_by",
         "marks",
         "state_changed",
+        "metadata_history",
         "knowledge_hash",
         "format_version",
         "areas",

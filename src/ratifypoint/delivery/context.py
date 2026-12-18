@@ -73,7 +73,7 @@ class Context:
     """What the answers are built from; the caller reads the files."""
 
     records: Sequence[Record]
-    today: str
+    at: str
     problems: list[str]
     scope_keys: tuple[str, ...]
     stores: tuple[str, ...]
@@ -253,7 +253,7 @@ def scoped_line(record: Record, marks: list[str]) -> str:
 def _items(ctx: Context, *, include_links: bool = True) -> list[Item]:
     """Records to show: active, in effect, not answered questions; with their
     marks."""
-    lifecycle = Lifecycle(ctx.records, ctx.today)
+    lifecycle = Lifecycle(ctx.records, ctx.at)
     found = conflicts(lifecycle)
     doubts = open_questions(lifecycle)
     known = lifecycle.by_id.keys() if include_links else set()
@@ -288,7 +288,7 @@ def record_marks(record: Record, lifecycle: Lifecycle) -> list[str]:
         marks.append(EDITED)
     if record["state"] == "replaced":
         starts = lifecycle.replacement_dates.get(record["id"])
-        if starts and starts > lifecycle.today:
+        if starts and starts > lifecycle.at:
             marks.append(
                 f"Current until replacement takes effect on {starts}; "
                 f"next version: {record['replaced_by']}."
@@ -300,10 +300,10 @@ def record_marks(record: Record, lifecycle: Lifecycle) -> list[str]:
     if record["id"] in lifecycle.closed:
         marks.append("Closed.")
     start = record.get("effective_from")
-    if start and start > lifecycle.today:
+    if start and lifecycle.starts[record["id"]] > lifecycle.at:
         marks.append(f"Effective from {start}.")
     until = record.get("effective_until")
-    if until and until < lifecycle.today:
+    if until and record["id"] in lifecycle.expired:
         marks.append(f"Expired on {until}: not delivered.")
     return marks
 

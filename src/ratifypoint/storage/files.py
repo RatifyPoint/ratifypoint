@@ -41,7 +41,7 @@ def _stored(record: Record) -> dict[str, object]:
         if name in record:
             data[name] = record[name]
     for name in SERVICE_ORDER:
-        if name != "provenance" or name in record:
+        if name not in ("provenance", "metadata_history") or name in record:
             data[name] = record.get(name)
     data["format_version"] = record.get("format_version", FORMAT_VERSION)
     return data

@@ -684,7 +684,11 @@ async def lifecycle(executable: Path, project: Path) -> None:
                 "save_record",
                 {
                     "store": "generated",
-                    "record": {**RULE, "statement": "A separate unapproved rule."},
+                    "record": {
+                        **RULE,
+                        "statement": "A separate unapproved rule.",
+                        "review": {"keep": [current]},
+                    },
                 },
                 "cannot show",
                 error=True,
@@ -939,7 +943,7 @@ async def scoped_lifecycle(executable: Path, project: Path) -> None:
                 handle(saved["currency"]),
             )
             assert f"Related: {handle(saved['fact'])}" in result_text(reply)
-            bulk_ids = []
+            bulk_ids: list[str] = []
             for number in range(51):
                 forms.accept("approve")
                 bulk_ids.append(
@@ -952,6 +956,7 @@ async def scoped_lifecycle(executable: Path, project: Path) -> None:
                                 "record": {
                                     **RULE,
                                     "title": f"Generated check {number}",
+                                    "review": {"keep": bulk_ids},
                                     "statement": (
                                         "Bulk module preserves generated field "
                                         f"number {number}."
@@ -1212,6 +1217,7 @@ async def related_lifecycle(executable: Path, project: Path) -> None:
                     "edit": {
                         "id": basis,
                         "action": "replace",
+                        "review": {"keep": [dependent]},
                         "statement": "Retain business records for 14 days.",
                         "additions": (
                             "Start at export.\nReview on day 13.\nLog removal."
@@ -1262,6 +1268,7 @@ async def related_lifecycle(executable: Path, project: Path) -> None:
                     "edit": {
                         "id": future,
                         "action": "replace",
+                        "review": {"keep": [dependent]},
                         "effective_from": date.today().isoformat(),
                     }
                 },
@@ -1584,8 +1591,13 @@ async def export_lifecycle(executable: Path, project: Path) -> None:
                 }
                 for column in range(12)
             )
-            identities = []
+            identities: list[str] = []
             for policy in policies:
+                if policy is policies[3]:
+                    # The conflicting measurement is intentional in this project.
+                    policy["review"] = {"keep": [identities[2]]}
+                if str(policy["title"]).startswith("Export column "):
+                    policy["review"] = {"keep": identities[6:]}
                 forms.accept("approve")
                 reply = await call(
                     client,

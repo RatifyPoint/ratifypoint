@@ -1,10 +1,9 @@
 """One context operation for tools, terminal commands and start events."""
 
-from datetime import date
-
 from ..delivery import Context, path_context, start_context
 from ..delivery.context import ContextResponse, start_delivery
 from ..logging import LogCollector
+from ..model.time import now
 from ..request.context import RequestContext
 from ..request.parameters import GetContextParams
 from ..storage import Project
@@ -61,7 +60,7 @@ def _knowledge(workspace: Workspace, log: LogCollector) -> Context:
     embedded = workspace.project.embedded
     return Context(
         records,
-        date.today().isoformat(),
+        now(),
         problems,
         workspace.project.scope_keys,
         tuple(workspace.stores),

@@ -25,11 +25,21 @@ def is_pattern(entry: str) -> bool:
     return any(char in entry for char in "*?[")
 
 
-def scopes_text(scopes: list[str], exclusions: list[str] | None) -> str:
+def display_path(path: str, local_key: str) -> str:
+    """Show paths in this checkout as valid project-relative form inputs."""
+    prefix = f"./{local_key}/"
+    if local_key and path.startswith(prefix):
+        return path.removeprefix(prefix) or "."
+    return path
+
+
+def scopes_text(
+    scopes: list[str], exclusions: list[str] | None, *, local_key: str = ""
+) -> str:
     """Where a record applies, as the user and the agent read it."""
-    text = ", ".join(scopes)
+    text = ", ".join(display_path(path, local_key) for path in scopes)
     if exclusions:
-        text += f"; not in {', '.join(exclusions)}"
+        text += "; not in " + ", ".join(display_path(p, local_key) for p in exclusions)
     return text
 
 

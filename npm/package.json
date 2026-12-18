@@ -1,6 +1,6 @@
 {
   "name": "ratifypoint",
-  "version": "2026.12.5",
+  "version": "2026.12.6",
   "description": "Install RatifyPoint from PyPI for Codex CLI and Claude Code. This npm package reserves the name.",
   "license": "Apache-2.0",
   "author": "RatifyPoint",
