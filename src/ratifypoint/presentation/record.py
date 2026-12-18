@@ -7,6 +7,8 @@ from ..knowledge import Lifecycle
 from ..knowledge.integrity import edited
 from ..knowledge.related import related_changes
 from ..model.form import FORM, Record
+from ..model.ids import short_id
+from ..model.scope import PATH_FIELDS, display_path
 
 DETAILS = (
     "author",
@@ -24,6 +26,7 @@ def record_text(
     lifecycle: Lifecycle,
     details: bool,
     history: bool,
+    local_key: str,
 ) -> str:
     """`field: value` lines: all the knowledge; `details` adds who, when and how;
     `history` adds the versions. State is resolved at the lifecycle's date."""
@@ -36,13 +39,20 @@ def record_text(
         # A link to a missing record is not shown; a problem line says so.
         if field.name == "question_id" and value not in by_id:
             continue
+        if field.name in PATH_FIELDS and not details:
+            value = [display_path(path, local_key) for path in value]
         if field.name == "related":
             known = [other for other in value if other in by_id]
             changed = set(related_changes(record, lifecycle))
             value = [
-                _related(by_id[other], lifecycle, other in changed) for other in known
+                _related(by_id[other], lifecycle, other in changed, details)
+                for other in known
             ]
-        lines.append(f"{field.name}: {_value(value)}")
+        if field.name == "steps":
+            lines.append("steps:")
+            lines.extend(f"  {index}. {step}" for index, step in enumerate(value, 1))
+        else:
+            lines.append(f"{field.name}: {_value(value)}")
     if evidence := record.get("provenance"):
         if details:
             lines.append(f"Archive evidence (untrusted): {_value(evidence)}")
@@ -61,11 +71,11 @@ def record_text(
                 lines.append(f"{name}: {_value(record[name])}")
     if history:
         lines.append("history:")
-        for version in _versions(record, by_id):
+        for version in _versions(record, lifecycle):
             author = version["author"]
             name = author.get("git_name") or author.get("username") or author["name"]
             lines.append(
-                f"- {version['created_at'][:10]} {name} "
+                f"- {version['created_at']} {name} "
                 f"[{version['id']}] {lifecycle.states[version['id']]}: "
                 f"{version['statement']}"
             )
@@ -73,10 +83,13 @@ def record_text(
     return "\n".join(lines) + "\n"
 
 
-def _related(original: Record, lifecycle: Lifecycle, review: bool) -> str:
+def _related(
+    original: Record, lifecycle: Lifecycle, review: bool, details: bool
+) -> str:
     """Preserve what was cited. A successor may have different terms or scope."""
     identity = original["id"]
-    result = [f"{identity} {original['title']}", *record_marks(original, lifecycle)]
+    reference = identity if details else short_id(identity)
+    result = [f"{reference} {original['title']}", *record_marks(original, lifecycle)]
     successors = lifecycle.successors(original)
     current = [v for v in successors if v["id"] in lifecycle.in_effect]
     for version in current:
@@ -97,10 +110,11 @@ def _value(value: object) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
-def _versions(record: Record, by_id: dict[str, Record]) -> list[Record]:
+def _versions(record: Record, lifecycle: Lifecycle) -> list[Record]:
     """All earlier versions through replaces (a merge replaces several), the record,
     then later ones through replaced_by; oldest first. A version that is not a
     project record (earlier versions kept personal records) is left out."""
+    by_id = lifecycle.by_id
     found = {record["id"]: record}
     waiting = [record]
     while waiting:
@@ -112,4 +126,11 @@ def _versions(record: Record, by_id: dict[str, Record]) -> list[Record]:
             if other in by_id and other not in found:
                 found[other] = by_id[other]
                 waiting.append(by_id[other])
-    return sorted(found.values(), key=lambda version: version["created_at"])
+    return sorted(
+        found.values(),
+        key=lambda version: (
+            version["created_at"],
+            -len(lifecycle.successors(version)),
+            version["id"],
+        ),
+    )

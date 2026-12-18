@@ -58,6 +58,36 @@ class RecordReview:
             for record in records
         )
 
+    def candidates(self, pending: Mapping[str, str], local_key: str) -> str:
+        """Put every version ID ahead of the bodies, even for long procedures."""
+        lines = [f"Not saved. Review candidates ({len(pending)})"]
+        groups: dict[tuple[str, str], list[str]] = {}
+        for number, (identity, reason) in enumerate(pending.items(), 1):
+            record = self.records[identity]
+            lines.append(
+                f"[{short_id(identity)}] {number}. {record['kind']} · {record['title']}"
+            )
+            scope = scopes_text(
+                record["scopes"], record.get("exclusions"), local_key=local_key
+            )
+            body = [f"{number}. {record['statement']}"]
+            for field in FORM[record["kind"]]:
+                name = field.name
+                if name in OWN_LINES or name in ("related", "additions"):
+                    continue
+                if record.get(name) is not None:
+                    body.append(_block(name, self._value(name, record)))
+            groups.setdefault((scope, reason), []).append("\n".join(body))
+        for (scope, reason), bodies in groups.items():
+            lines.append(f"\nScope {scope} · {reason}")
+            lines.extend(bodies)
+        lines.append(
+            "\nUse get_record for missing details. Resubmit with review inside "
+            "record or edit. Each ID once: keep [IDs], replace [fully superseded "
+            "IDs], edit {ID: fields or patches}, hold {ID: question} if unclear."
+        )
+        return "\n".join(lines) + "\n"
+
     def contents(self, record: Record) -> str:
         """Show the body below the title, ending with scope and exclusions."""
         fields = normalized(record)
@@ -154,17 +184,20 @@ def _tradeoffs(positive: list[str], negative: list[str]) -> str:
     )
 
 
-def card(record: Record) -> str:
+def card(record: Record, local_key: str) -> str:
     """The whole record: the head, the other fields named in words and the tags."""
+    scope = scopes_text(record["scopes"], record.get("exclusions"), local_key=local_key)
     lines = [
         f"{noun(record['kind'])}: {record['title']}",
-        f"Applies to: {scopes_text(record['scopes'], record.get('exclusions'))}",
+        f"Applies to: {scope}",
         record["statement"],
     ]
     for field in FORM[record["kind"]]:
         value = record.get(field.name)
         if value is None or value == "" or value == [] or field.name in OWN_LINES:
             continue
+        if field.name == "related":
+            value = [short_id(identity) for identity in value]
         shown = (
             json.dumps(value, ensure_ascii=False, indent=2)
             if field.name == "properties"
@@ -172,7 +205,7 @@ def card(record: Record) -> str:
         )
         lines.append(f"{field_label(field.name)}: {shown}")
     if record.get("question_id"):
-        lines.append(f"Answers the question {record['question_id']}.")
+        lines.append(f"Answers the question {short_id(record['question_id'])}.")
     if record.get("areas"):
         lines.append(f"Tags (for search): {', '.join(record['areas'])}")
     return "\n".join(lines)

@@ -1,5 +1,9 @@
 # Public releases
 
+## 2026.12.6 · 2026-12-18
+
+- Review related knowledge in one confirmation, keep complete versions for precise historical reads, and show candidate IDs before details. Compact forms and source references reduce repeated instructions.
+
 ## 2026.12.5 · 2026-12-18
 
 - Search approved knowledge and archive documents together by keywords and meaning. Use double quotes for literal phrases.

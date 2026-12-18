@@ -62,13 +62,6 @@ def _entries(
         return []
     doubts = open_questions(lifecycle)
     conflicting = conflicts(lifecycle)
-    prefix = f"./{local_key}/"
-
-    def scope_path(path: str) -> str:
-        if not path.startswith(prefix):
-            return path
-        return "current project/" + path.removeprefix(prefix)
-
     entries: list[Entry] = []
     for hit in matches.hits:
         record = hit.record
@@ -85,14 +78,10 @@ def _entries(
             marks.append(record["known_how"])
             if record.get("observed_at"):
                 marks.append(record["observed_at"])
-        if (
-            record.get("effective_until")
-            and record["effective_until"] >= lifecycle.today
-        ):
+        if record.get("effective_until") and identity not in lifecycle.expired:
             marks.append(f"Until {record['effective_until']}.")
         scope = scopes_text(
-            [scope_path(path) for path in record["scopes"]],
-            [scope_path(path) for path in record.get("exclusions") or []],
+            record["scopes"], record.get("exclusions"), local_key=local_key
         )
         summary = record_summary(record)
         if record["kind"] in {"procedure", "profile"}:

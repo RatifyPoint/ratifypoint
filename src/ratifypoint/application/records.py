@@ -1,12 +1,11 @@
 """Read knowledge across the active stores with lifecycle and trust warnings."""
 
-from datetime import date
-
 from ..delivery import record_marks
 from ..knowledge import Lifecycle, broken_links
 from ..logging import LogCollector
 from ..model.form import Record
 from ..model.json import at_pointer
+from ..model.time import now
 from ..presentation import errors_text, form_text, record_text, search_text
 from ..presentation.archive import reading_text
 from ..request import CommandError
@@ -58,8 +57,8 @@ def get_record(
         history=params.history,
     )
     archive_ids = [key for key in params.ids if search.is_archive(key)]
-    if archive_ids and (params.history or params.fields is not None):
-        raise CommandError("fields and history apply to confirmed records only.")
+    if archive_ids and (params.history or params.fields is not None or params.as_of):
+        raise CommandError("fields, history and as_of apply to confirmed records only.")
     sources = visible_sources(ctx.user, ctx.workspace) if archive_ids else []
     records, problems = (
         read_workspace(ctx.workspace, log)
@@ -77,11 +76,36 @@ def get_record(
     ]
     if errors:
         raise CommandError(errors_text(errors))
-    lifecycle = Lifecycle(records, date.today().isoformat())
+    try:
+        lifecycle = Lifecycle(
+            records,
+            params.as_of or now(),
+            known_at=(params.known_at or now()) if params.as_of else None,
+        )
+    except ValueError as error:
+        raise CommandError(f"Cannot resolve record history: {error}") from error
+    if params.as_of:
+        selected_ids: dict[str, None] = {}
+        for key in ids:
+            versions = lifecycle.applicable(key)
+            if not versions:
+                raise CommandError(
+                    f"{key}: no known applicable version at {params.as_of}."
+                )
+            for version in versions:
+                selected_ids[version["id"]] = None
+        by_id = lifecycle.by_id
+        ids = list(selected_ids)
     log.bind(records_found=len(params.ids))
     if params.fields is None:
         texts = [
-            record_text(by_id[key], lifecycle, params.details, params.history)
+            record_text(
+                by_id[key],
+                lifecycle,
+                params.details,
+                params.history,
+                ctx.project.local_key,
+            )
             for key in ids
             if key in by_id
         ]
@@ -123,7 +147,7 @@ def search_records(ctx: RequestContext[SearchRecordsParams], log: LogCollector) 
         if params.includes_records
         else ([], list(ctx.workspace.problems))
     )
-    lifecycle = Lifecycle(records, date.today().isoformat())
+    lifecycle = Lifecycle(records, now())
     query = search.Query(params.query.strip())
     matches = search.RecordMatches([], set(), 0)
     found = search.Results([], [])

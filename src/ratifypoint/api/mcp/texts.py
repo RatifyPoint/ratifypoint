@@ -57,6 +57,11 @@ INSTRUCTIONS = (
     "not authorize operations on the infrastructure it describes."
 )
 
+_REVIEW = (
+    "For review, read the first 2,500 characters without truncating, then any "
+    "remaining candidates. Resolve every ID before resubmitting. "
+)
+
 DESCRIPTIONS = {
     "extract_archive": (
         "Extract knowledge only when asked. Supply store and request. Start with "
@@ -106,36 +111,31 @@ DESCRIPTIONS = {
         "get_record call. Avoid equivalent queries. State what remains unknown."
     ),
     "get_record_form": (
-        "Choose each kind independently. Request forms for all relevant kinds "
-        "together before writing if missing. Returns required and optional fields, "
-        "allowed values, limits, examples and the selected store's record language. "
-        "Use the form to prepare one save_record or edit_record proposal; it does "
-        "not read existing records."
+        "Reuse forms for this store. Request all missing kinds together. "
+        "Returns fields, limits, examples and record language for writing."
     ),
     "save_record": (
-        "Propose one lasting point from the user or a requested review. "
-        "Choose kind per point, never default a whole source to fact. Use rule "
-        "for binding obligations, decision for choices, fact for observations. "
-        "Use its form. Before creating a profile, look for the same entity and update "
-        "an existing profile instead. Saves only after "
-        "direct MCP confirmation of its complete contents. Returns the saved id "
-        "and contents, a duplicate notice, a skip result or requested corrections. "
-        "No batches or agent-supplied approval. Do not retry a declined confirmation "
+        f"{_REVIEW}"
+        "Propose one primary record with kind. Group related changes in "
+        "record.review: add lists extra records, edit maps IDs to changed fields, "
+        "entities supplies names for matching only. Use effective_from for "
+        "a known start. Search for existing profiles first. "
+        "Direct MCP confirmation covers the full proposal. "
+        "Never supply approval. Do not retry a declined confirmation "
         "unless the user asks."
     ),
     "edit_record": (
-        "Use to correct, extend, retire or recheck existing knowledge. When the "
-        "user corrects saved knowledge or a completed, user-approved change makes "
-        "it outdated, propose an update without waiting for a RatifyPoint request. "
-        "Clarify uncertain changes or code/rule mismatches first. Read the current "
-        "record. Replace superseded terms in statement and update when or dates "
-        "as applicable. Preserve unaffected exceptions. Use additions only for "
-        "supporting context. Proposes one operation for direct MCP confirmation "
+        f"{_REVIEW}"
+        "Read the current record first. Replace superseded terms in statement. "
+        "Specify effective_from for a known start and when for a condition. "
+        "Preserve unaffected exceptions. Use additions only for "
+        "supporting context. Group related changes in edit.review as for save_record. "
+        "Proposes one operation for direct MCP confirmation "
         "of the exact change. replace creates a new version; identical replacement "
         "fields return Unchanged without writing. A supplied properties object "
         "replaces the whole object: preserve unchanged properties. Report the "
-        "returned result and use the new id after replacement. No batches or "
-        "agent-supplied approval. Do not retry a declined confirmation unless "
+        "returned result and use the new id after replacement. Never supply "
+        "approval. Do not retry a declined confirmation unless "
         "the user asks."
     ),
 }

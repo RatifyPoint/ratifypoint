@@ -5,6 +5,7 @@ from pathlib import Path
 
 from ..model.form import KINDS, STATES
 from ..model.json import JSONValue
+from ..model.time import instant
 from ..presentation import errors_text
 from . import CommandError
 
@@ -44,8 +45,18 @@ class GetRecordParams(StoreSelection):
     details: bool = False
     history: bool = False
     fields: tuple[str, ...] | None = None
+    as_of: str | None = None
+    known_at: str | None = None
 
     def __post_init__(self) -> None:
+        if self.known_at is not None and self.as_of is None:
+            raise CommandError("known_at requires as_of.")
+        for name, stamp in (("as_of", self.as_of), ("known_at", self.known_at)):
+            if stamp is not None:
+                try:
+                    object.__setattr__(self, name, instant(stamp))
+                except ValueError as exc:
+                    raise CommandError(f"{name}: {exc}") from exc
         if not self.ids:
             raise CommandError("ids: at least 1 needed. Fix: add ids.")
         if len(self.ids) > MAX_RECORDS:

@@ -94,8 +94,9 @@ Keep your `AGENTS.md` or `CLAUDE.md` for instructions you always want in
 view. Use RatifyPoint when a decision needs a scope, a history or a way
 to reach another agent.
 
-1. **You approve each change.** The agent proposes a record. RatifyPoint
-   asks for confirmation and keeps earlier versions when you replace it.
+1. **You approve the changes.** Review a decision and its dependent rules
+   together. RatifyPoint keeps earlier versions so you can ask what applied
+   at a particular time and what the team had recorded by then.
 2. **Sessions and subagents get project context.** Codex and Claude Code
    hooks supply project-wide rules, risks, open questions and pointers
    to other records.

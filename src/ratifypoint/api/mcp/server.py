@@ -85,6 +85,14 @@ SCHEMAS: dict[str, dict[str, Any]] = {
                     "for its full contents."
                 ),
             },
+            "as_of": {
+                "type": "string",
+                "description": "Effective version at YYYY-MM-DDTHH:MM:SSZ or offset.",
+            },
+            "known_at": {
+                "type": "string",
+                "description": "Registration cutoff with as_of. Defaults to now.",
+            },
             "fields": {
                 **TEXTS,
                 "description": (
@@ -146,10 +154,9 @@ SCHEMAS: dict[str, dict[str, Any]] = {
             "record": {
                 "type": "object",
                 "description": (
-                    "One new record object containing kind and the fields returned "
-                    "by get_record_form. Do not pass a list, record id, author, "
-                    "timestamps or confirmation. Scope the knowledge to where it "
-                    "applies. Never include secrets."
+                    "One primary record with kind and form fields. Put extra "
+                    "records in record.review.add. Never supply service metadata, "
+                    "approval or secrets."
                 ),
             }
         },
@@ -165,6 +172,11 @@ SCHEMAS: dict[str, dict[str, Any]] = {
                     "inside this object, without a changes wrapper.\n"
                     "Actions (action is required):\n"
                     "- replace: id and changed form fields; creates a new version. "
+                    "For exact edits use patches: "
+                    '[{"field":"statement","old":"unique fragment","new":"new text"}] '
+                    'or [{"step":2,"op":"before","text":"new step"}] '
+                    "(original 1-based steps, before/after/replace/remove). "
+                    "If asked to review candidates, include review inside edit. "
                     "To merge, use ids with at least two distinct record ids "
                     "instead of id.\n"
                     "- delete: id; marks the record outdated, retaining its file.\n"
@@ -356,6 +368,8 @@ class Adapter:
                 args.strings("ids"),
                 details=args.flag("details"),
                 history=args.flag("history"),
+                as_of=args.text("as_of") if "as_of" in raw else None,
+                known_at=args.text("known_at") if "known_at" in raw else None,
                 fields=args.strings("fields") if "fields" in raw else None,
                 store=store,
             )

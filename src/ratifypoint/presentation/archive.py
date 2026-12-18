@@ -15,7 +15,7 @@ def display(label: str) -> str:
 
 def _source(path: Path, modified: int, metadata: str) -> str:
     instant = datetime.fromtimestamp(modified // 1_000_000_000, UTC)
-    lines = [f"{display(str(path))} · modified {instant.isoformat()}"]
+    lines = [f"{display(str(path))} · modified {instant:%Y-%m-%dT%H:%M:%SZ}"]
     for line in metadata.splitlines():
         key, separator, value = line.partition(":")
         if (
@@ -41,14 +41,16 @@ def archive_text(hits: list[Hit]) -> str:
         if len(source) > EXCERPT_CHARS:
             source = _source(Path("…") / path.name, first.modified, "")
         lines.extend([source, f"document: {handle}"])
+        previous_section = ""
         for hit in passages:
             label = display(hit.location)[:200]
-            if hit.section and hit.section != hit.location:
+            if hit.section and hit.section not in (hit.location, previous_section):
                 label += " · " + display(hit.section[:200])
+            previous_section = hit.section
             if not hit.matching:
                 label += " (semantic suggestion)"
             if len(hit.preview) < hit.document_chars:
-                label += f" (partial document, {hit.document_chars} chars total)"
+                label += f" (partial, {hit.document_chars} chars)"
             lines.append(f"[{hit.identity}] {label}")
             lines.extend("> " + line for line in hit.preview.strip().splitlines())
     return "\n".join(lines)

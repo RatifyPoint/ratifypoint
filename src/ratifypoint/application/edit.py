@@ -1,17 +1,13 @@
 """edit_record: plan one change, confirm its contents, then persist it."""
 
 from dataclasses import dataclass, field
-from datetime import date
 
 from ..knowledge import Lifecycle, knowledge_hash
 from ..knowledge.related import incoming_links, related_snapshot
 from ..logging import LogCollector
-from ..model import FORM, form_errors, normalized
 from ..model.form import MAX_RELATED, Record
 from ..model.ids import short_id
-from ..model.json import JSONValue
-from ..model.profile import profile_properties
-from ..model.scope import with_stored_paths
+from ..model.time import now
 from ..presentation import errors_text
 from ..presentation.window import RecordReview
 from ..request import CommandError
@@ -19,10 +15,10 @@ from ..request.context import RequestContext, Window
 from ..request.parameters import EditRecordParams
 from ..storage import Store, write_record
 from ..storage.files import snapshot as store_snapshot
-from .checks import record_problems
 from .confirmation import Publication, confirm, writing
 from .identities import RecordIds
-from .versions import create, now, retire
+from .save import propose
+from .versions import metadata_change
 
 ACTIONS = (
     "replace",
@@ -43,17 +39,7 @@ class Change:
     action: str
     targets: list[Record]
     fields: dict[str, str] = field(default_factory=dict)
-    replacement: dict[str, object] | None = None
     related_review: dict[str, str] | None = None
-
-    @property
-    def unchanged(self) -> bool:
-        return (
-            self.action == "replace"
-            and len(self.targets) == 1
-            and self.replacement is not None
-            and normalized(self.replacement) == normalized(self.targets[0])
-        )
 
 
 def edit_record(
@@ -79,15 +65,14 @@ def edit_record(
     if destination is None:
         raise CommandError("rename_area: specify the store whose tags should change.")
     store = ctx.store(destination)
+    if proposal.get("action") == "replace":
+        return propose(ctx, log, store, publication)
     records, damaged = store_snapshot(store)
     if damaged:
         raise CommandError(errors_text(damaged))
     every = {record["id"]: record for record in records}
     change = _plan(ctx, every)
     log.bind(records_loaded=len(records), targets=len(change.targets))
-    if change.unchanged:
-        log.result("unchanged")
-        return f"Unchanged: {change.targets[0]['id']}; supplied fields already match.\n"
     log.info("Proposed change validated")
     review = RecordReview(ctx.project.scope_keys, every)
     answer = confirm(ctx, log, _window(change, review), store, publication)
@@ -109,10 +94,8 @@ def edit_record(
                 f"in {store.name} changed during confirmation."
             )
         incoming = []
-        if change.action in {"replace", "delete", "restore", "close"}:
-            incoming = incoming_links(
-                Lifecycle(records, date.today().isoformat()), change.targets
-            )
+        if change.action in {"delete", "restore", "close"}:
+            incoming = incoming_links(Lifecycle(records, now()), change.targets)
         message = _apply(
             ctx, change, store, records, publication.evidence if publication else None
         )
@@ -136,20 +119,6 @@ def _apply(
     provenance: dict[str, object] | None,
 ) -> str:
     fields = change.fields
-    if change.action == "replace":
-        assert change.replacement is not None
-        ids = [record["id"] for record in change.targets]
-        new = create(
-            store,
-            ctx.author,
-            records,
-            change.replacement,
-            ctx.client,
-            "elicitation",
-            change.targets,
-            provenance=provenance,
-        )
-        return f"Replaced: {', '.join(ids)} → {new['id']}."
     if change.action == "rename_area":
         for record in change.targets:
             areas = [
@@ -162,13 +131,21 @@ def _apply(
             f"in {len(change.targets)} records."
         )
     target = change.targets[0]
-    if change.action == "delete":
-        retire(
-            store, ctx.author, target, "outdated", "elicitation", provenance=provenance
+    if change.action in {"delete", "restore"}:
+        deleting = change.action == "delete"
+        changed = metadata_change(
+            target,
+            ctx.author,
+            store,
+            now(),
+            provenance,
+            state="outdated" if deleting else "active",
+            replaced_by=None,
+            answered_by=None,
         )
-        return f"Deleted: {target['id']} is outdated and no longer delivered."
-    if change.action == "restore":
-        retire(store, ctx.author, target, "active", "elicitation")
+        write_record(store.records, changed)
+        if deleting:
+            return f"Deleted: {target['id']} is outdated and no longer delivered."
         return f"Restored: {target['id']} is delivered again."
     if change.action == "close":
         _write(ctx, store, target, answered_by=fields["answer_id"])
@@ -183,9 +160,7 @@ def _apply(
             **target,
             "related": [*(target.get("related") or []), fields["other_id"]],
         }
-        snapshot = related_snapshot(
-            linked, Lifecycle(records, date.today().isoformat())
-        )
+        snapshot = related_snapshot(linked, Lifecycle(records, now()))
         marks = dict(target.get("marks") or {})
         marks["related_review"] = {
             **(marks.get("related_review") or {}),
@@ -211,16 +186,7 @@ def _write(
 ) -> None:
     """Audit service-field changes while preserving the record's knowledge."""
     write_record(
-        store.records,
-        {
-            **record,
-            **changes,
-            "state_changed": {
-                "by": ctx.author.as_record(store),
-                "at": now(),
-                "confirmation": "elicitation",
-            },
-        },
+        store.records, metadata_change(record, ctx.author, store, now(), **changes)
     )
 
 
@@ -243,46 +209,23 @@ def _plan(ctx: RequestContext[EditRecordParams], every: dict[str, Record]) -> Ch
         if not targets:
             raise CommandError(f"rename_area: no record has area {old!r}.\n")
         return Change(action, targets, {"area": old, "new_area": new})
-    if "ids" in proposal:
-        candidates = proposal["ids"]
-        if action != "replace" or "id" in proposal:
-            raise CommandError(
-                "edit.ids: only replace can merge records; supply ids or id.\n"
-            )
-        if not isinstance(candidates, list) or len(candidates) < 2:
-            raise CommandError(
-                "replace.ids: expected at least two distinct record ids.\n"
-            )
-        ids = []
-        for key in candidates:
-            if not isinstance(key, str):
-                raise CommandError("replace.ids: expected string record ids.\n")
-            ids.append(key)
-        if len(set(ids)) != len(ids):
-            raise CommandError("replace.ids: record ids must be distinct.\n")
-    else:
-        identity = proposal.get("id")
-        if not isinstance(identity, str):
-            raise CommandError("edit.id: expected a record id.\n")
-        ids = [identity]
-    missing = [key for key in ids if key not in every]
-    if missing:
-        raise CommandError(f"edit.id: records do not exist: {', '.join(missing)}.\n")
-    targets = [every[key] for key in ids]
-    for target in targets:
-        allowed = ("outdated", "replaced") if action == "restore" else ("active",)
-        state = target["state"]
-        if action not in ("restore", "replace"):
-            lifecycle = Lifecycle(every.values(), date.today().isoformat())
-            if lifecycle.states[target["id"]] == "active":
-                state = "active"
-        if state not in allowed:
-            raise CommandError(
-                f"{action}: {target['id']} is {target['state']}; "
-                f"expected {', '.join(allowed)}.\n"
-            )
-    if action == "replace":
-        return _replacement(ctx, targets, every, proposal)
+    identity = proposal.get("id")
+    if not isinstance(identity, str) or identity not in every:
+        raise CommandError(
+            f"edit.id: expected an existing record id, got {identity!r}."
+        )
+    targets = [every[identity]]
+    allowed = ("outdated", "replaced") if action == "restore" else ("active",)
+    state = targets[0]["state"]
+    if (
+        action != "restore"
+        and Lifecycle(every.values(), now()).states[identity] == "active"
+    ):
+        state = "active"
+    if state not in allowed:
+        raise CommandError(
+            f"{action}: {identity} is {state}; expected {', '.join(allowed)}."
+        )
     allowed_fields = {"id", "action"}
     if action == "close":
         allowed_fields.add("answer_id")
@@ -318,59 +261,8 @@ def _plan(ctx: RequestContext[EditRecordParams], every: dict[str, Record]) -> Ch
         fields["other_id"] = other
     review = None
     if action == "confirm":
-        review = related_snapshot(
-            target, Lifecycle(every.values(), date.today().isoformat())
-        )
+        review = related_snapshot(target, Lifecycle(every.values(), now()))
     return Change(action, targets, fields, related_review=review)
-
-
-def _replacement(
-    ctx: RequestContext[EditRecordParams],
-    targets: list[Record],
-    every: dict[str, Record],
-    proposal: dict[str, JSONValue],
-) -> Change:
-    base = targets[0]
-    updates = with_stored_paths(
-        {
-            name: value
-            for name, value in proposal.items()
-            if name not in {"id", "ids", "action", "clear"}
-        },
-        ctx.project.key,
-        ctx.store(base["id"].partition("~")[0]).scope_family(ctx.project.name),
-    )
-    cleared = proposal.get("clear", [])
-    if not isinstance(cleared, list):
-        raise CommandError("replace.clear: expected a list of field names.\n")
-    clear = []
-    for name in cleared:
-        if not isinstance(name, str):
-            raise CommandError("replace.clear: expected a list of field names.\n")
-        clear.append(name)
-    if not updates and not clear and len(targets) == 1:
-        raise CommandError("replace: no changed fields supplied.\n")
-    kind = updates.get("kind", base["kind"])
-    if not isinstance(kind, str) or kind not in FORM:
-        raise CommandError(f"replace.kind: unknown kind {kind!r}.\n")
-    names = {"kind", *(field.name for field in FORM[kind])}
-    unknown = set(clear) - (names - {"kind"})
-    if unknown:
-        raise CommandError(
-            f"replace.clear: unknown fields: {', '.join(sorted(unknown))}.\n"
-        )
-    replacement = {name: value for name, value in base.items() if name in names}
-    if kind == "profile" and base["kind"] == "profile":
-        replacement["properties"] = profile_properties(base["properties"])
-    replacement.update(updates)
-    for name in clear:
-        replacement.pop(name, None)
-    errors = form_errors(replacement)
-    if not errors:
-        errors = record_problems(ctx.project, replacement, every)
-    if errors:
-        raise CommandError(errors_text(errors))
-    return Change("replace", targets, replacement=replacement)
 
 
 def _window(change: Change, review: RecordReview) -> Window:
@@ -378,27 +270,7 @@ def _window(change: Change, review: RecordReview) -> Window:
     kind = target["kind"].upper()
     title = review.title(target["id"])
     fields = change.fields
-    if change.replacement is not None:
-        replacement = change.replacement
-        if len(change.targets) == 1:
-            operation = f"EDIT {kind}"
-            details = review.changes(target, replacement)
-        else:
-            operation = f"MERGE INTO {str(replacement['kind']).upper()}"
-            title = str(replacement["title"])
-            details = (
-                "Replaces\n"
-                + review.targets(change.targets)
-                + "\n\n"
-                + review.contents(replacement)
-            )
-        start = replacement.get("effective_from")
-        if isinstance(start, str) and start > date.today().isoformat():
-            details += (
-                f"\n\nThe previous version remains current until {start}, "
-                "unless its own validity ends earlier."
-            )
-    elif change.action == "rename_area":
+    if change.action == "rename_area":
         operation = "RENAME TAG"
         title = f"{fields['area']} → {fields['new_area']}"
         details = "Affected records\n" + review.targets(change.targets)

@@ -1,91 +1,102 @@
-"""Writing records: a new record and a new version of one (shared by save and edit)."""
+"""Store complete approved versions and the metadata needed for earlier views."""
 
-from datetime import UTC, date, datetime
+from dataclasses import dataclass
 
 from ..knowledge import Lifecycle, knowledge_hash
 from ..knowledge.related import related_snapshot
 from ..model import new_id, normalized
 from ..model.form import Record
+from ..model.time import now
 from ..storage import Store, write_record
 from ..storage.author import Author
 from ..storage.files import write_records
 
 
-def now() -> str:
-    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+@dataclass(frozen=True)
+class Revision:
+    """A complete new record and the exact versions it supersedes, if any."""
+
+    contents: Record
+    targets: tuple[Record, ...] = ()
 
 
-def create(
+def metadata_change(
+    record: Record,
+    author: Author,
+    store: Store,
+    stamp: str,
+    evidence: dict[str, object] | None = None,
+    /,
+    **changes: object,
+) -> Record:
+    """Keep prior values of mutable fields without copying the knowledge body."""
+    before = {key: record.get(key) for key in (*changes, "state_changed")}
+    event = {"at": stamp, "before": before}
+    return {
+        **record,
+        **changes,
+        "metadata_history": [*(record.get("metadata_history") or []), event],
+        "state_changed": {
+            "by": author.as_record(store),
+            "at": stamp,
+            "confirmation": "elicitation",
+            **({"provenance": evidence} if evidence else {}),
+        },
+    }
+
+
+def publish(
     store: Store,
     author: Author,
     records: list[Record],
-    record: Record,
+    revisions: list[Revision],
     producer: str | None,
-    confirmation: str,
-    replaces: list[Record] | None = None,
     provenance: dict[str, object] | None = None,
-) -> Record:
-    """Store a new record: id, author, time and the fingerprint of the knowledge
-    are set here."""
-    taken = {saved["id"].partition("~")[2] for saved in records}
-    saved = normalized(record)
-    saved["id"] = store.name + "~" + new_id(record["kind"], record["title"], taken)
-    saved["author"] = author.as_record(store)
-    saved["producer"] = producer
-    saved["confirmation"] = confirmation
-    saved["created_at"] = now()
-    saved["state"] = "active"
-    saved["replaces"] = [previous["id"] for previous in replaces] if replaces else None
-    if provenance:
-        saved["provenance"] = provenance
-    saved["knowledge_hash"] = knowledge_hash(saved)
-    saved["marks"] = {
-        "related_review": related_snapshot(
-            saved, Lifecycle([*records, saved], date.today().isoformat())
+) -> list[Record]:
+    """Commit a confirmed set under one lock, timestamp and recovery journal."""
+    stamp = now()
+    current = {record["id"]: record for record in records}
+    taken = {identity.partition("~")[2] for identity in current}
+    created: list[dict[str, object]] = []
+    retired: list[Record] = []
+    for revision in revisions:
+        record = revision.contents
+        suffix = new_id(record["kind"], record["title"], taken)
+        taken.add(suffix)
+        identity = store.name + "~" + suffix
+        saved = normalized(record)
+        saved.update(
+            id=identity,
+            author=author.as_record(store),
+            producer=producer,
+            confirmation="elicitation",
+            created_at=stamp,
+            state="active",
+            replaces=[r["id"] for r in revision.targets] or None,
         )
-    }
-    if replaces:
-        retired = [
-            {
-                **previous,
-                "state": "replaced",
-                "replaced_by": saved["id"],
-                "answered_by": None,
-                "state_changed": {
-                    "by": saved["author"],
-                    "at": saved["created_at"],
-                    "confirmation": confirmation,
-                },
-            }
-            for previous in replaces
-        ]
-        write_records(store, [saved, *retired])
+        if provenance:
+            saved["provenance"] = provenance
+        saved["knowledge_hash"] = knowledge_hash(saved)
+        created.append(saved)
+        current[identity] = saved
+        for target in revision.targets:
+            previous = metadata_change(
+                target,
+                author,
+                store,
+                stamp,
+                state="replaced",
+                replaced_by=identity,
+                answered_by=None,
+            )
+            retired.append(previous)
+            current[target["id"]] = previous
+    # Each new record must see the final versions of its peers.
+    lifecycle = Lifecycle(current.values(), stamp)
+    for saved in created:
+        saved["marks"] = {"related_review": related_snapshot(saved, lifecycle)}
+    if len(created) == 1 and not retired:
+        write_record(store.records, created[0])
     else:
-        write_record(store.records, saved)
-    return saved
-
-
-def retire(
-    store: Store,
-    author: Author,
-    old: Record,
-    state: str,
-    confirmation: str,
-    replaced_by: str | None = None,
-    answered_by: str | None = None,
-    provenance: dict[str, object] | None = None,
-) -> None:
-    """Change the state of a record, with who, when and how."""
-    changed = {
-        **old,
-        "state": state,
-        "replaced_by": replaced_by,
-        "answered_by": answered_by,
-        "state_changed": {
-            "by": author.as_record(store),
-            "at": now(),
-            "confirmation": confirmation,
-            **({"provenance": provenance} if provenance else {}),
-        },
-    }
-    write_record(store.records, changed)
+        write_records(store, [*created, *retired])
+    return list(created)

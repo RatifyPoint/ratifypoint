@@ -6,10 +6,9 @@ entity_type, date order) are not in the table: see _kind_errors.
 """
 
 import difflib
-import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import datetime
 from pathlib import PurePosixPath, PureWindowsPath
 from typing import Any
 
@@ -19,6 +18,7 @@ from .json import json_value
 from .profile import profile_properties
 from .provenance import Provenance
 from .scope import STORE_WIDE
+from .time import boundary
 
 # A saved record: form fields plus the fields RatifyPoint sets.
 Record = Mapping[str, Any]
@@ -62,6 +62,7 @@ SERVICE_ORDER = (
     "answered_by",
     "marks",
     "state_changed",
+    "metadata_history",
     "provenance",
     "knowledge_hash",
     "format_version",
@@ -80,8 +81,8 @@ TAIL = (
     Field("exclusions", "paths", max_items=32),
     Field("areas", "texts", max_items=5),
     Field("additions", "text", limit=20000),
-    Field("effective_from", "date"),
-    Field("effective_until", "date"),
+    Field("effective_from", "boundary"),
+    Field("effective_until", "boundary"),
     Field("question_id", "text"),
     Field("related", "texts", max_items=MAX_RELATED),
 )
@@ -139,7 +140,7 @@ KIND_FIELDS: dict[str, tuple[Field, ...]] = {
                 "source-stated",
             ),
         ),
-        Field("observed_at", "date"),
+        Field("observed_at", "boundary"),
         Field("key", "text"),
         Field("value", "text"),
     ),
@@ -237,6 +238,14 @@ def stored_errors(record: Mapping[str, object]) -> list[str]:
                 values=("active", "replaced", "outdated"),
             ),
             Field("replaced_by", "text"),
+            Field(
+                "metadata_history",
+                "objects",
+                fields=(
+                    Field("at", "timestamp", required=True),
+                    Field("before", "json_object", required=True, min_items=1),
+                ),
+            ),
             Field("replaces", "texts"),
             Field("answered_by", "text"),
             Field("knowledge_hash", "text", required=True),
@@ -269,6 +278,21 @@ def stored_errors(record: Mapping[str, object]) -> list[str]:
         "",
         "stored record",
     )
+    history = service.get("metadata_history")
+    if not errors and isinstance(history, list):
+        mutable = {
+            "state",
+            "replaced_by",
+            "answered_by",
+            "state_changed",
+            "marks",
+            "areas",
+            "related",
+            "knowledge_hash",
+        }
+        for event in history:
+            if set(event["before"]) - mutable:
+                errors.append("metadata_history: cannot overwrite immutable fields.")
     for owner in (record, record.get("state_changed")):
         if isinstance(owner, Mapping) and "provenance" in owner:
             try:
@@ -336,10 +360,15 @@ def _line(field: Field, value: object, name: str) -> list[str]:
     return errors
 
 
-def _date(field: Field, value: object, name: str) -> list[str]:
-    if _parse_date(value) is None:
-        return [f'{name}: "{value}" is not a date. Fix: use YYYY-MM-DD.']
-    return []
+def _boundary(field: Field, value: object, name: str) -> list[str]:
+    if isinstance(value, str):
+        try:
+            boundary(value, end=field.name == "effective_until")
+        except (ValueError, OverflowError):
+            pass
+        else:
+            return []
+    return [f"{name}: expected YYYY-MM-DD or a timestamp with seconds and UTC offset."]
 
 
 def _timestamp(field: Field, value: object, name: str) -> list[str]:
@@ -457,7 +486,7 @@ def _json_object(field: Field, value: object, name: str) -> list[str]:
 _CHECKS: dict[str, Callable[[Field, object, str], list[str]]] = {
     "text": _text,
     "line": _line,
-    "date": _date,
+    "boundary": _boundary,
     "timestamp": _timestamp,
     "enum": _enum,
     "texts": _texts,
@@ -472,12 +501,15 @@ _CHECKS: dict[str, Callable[[Field, object, str], list[str]]] = {
 def _kind_errors(kind: str, record: Mapping[str, object]) -> list[str]:
     """Rules that span several fields."""
     errors = []
-    start = _parse_date(record.get("effective_from"))
-    end = _parse_date(record.get("effective_until"))
-    if start and end and start > end:
-        errors.append(
-            "effective_from: later than effective_until. Fix: correct the dates."
-        )
+    start, end = record.get("effective_from"), record.get("effective_until")
+    if isinstance(start, str) and isinstance(end, str) and start and end:
+        try:
+            ordered = boundary(start) < boundary(end, end=True)
+        except (ValueError, OverflowError):
+            pass  # Individual field errors already identify invalid bounds.
+        else:
+            if not ordered:
+                errors.append("effective_from: must precede the end of validity.")
     if kind == "adr":
         errors += _adr_errors(record)
     if kind == "fact" and record.get("known_how") == "verified":
@@ -529,15 +561,6 @@ def _count_errors(field: Field, count: int, name: str) -> list[str]:
 
 def _type_error(field: Field, name: str, expected: str) -> str:
     return f"{name}: must be {expected}. Fix: send {field.name} as {expected}."
-
-
-def _parse_date(value: object) -> date | None:
-    if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
-        return None
-    try:
-        return date.fromisoformat(value)
-    except ValueError:
-        return None
 
 
 def _or(values: tuple[str, ...]) -> str:

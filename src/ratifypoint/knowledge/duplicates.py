@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from ..model.form import LEGACY_FIELDS, SERVICE_FIELDS, Record
 from ..model.profile import profile_properties
+from ..model.time import boundary
 from .lifecycle import Lifecycle
 
 # Strongest first: of two duplicates the stronger kind stays.
@@ -40,9 +41,14 @@ def duplicate_of(
 ) -> Duplicate | None:
     """The active record that `new` duplicates, from the same storage."""
     lifecycle = Lifecycle(records, today)
-    for record in lifecycle.records:
-        if lifecycle.states[record["id"]] != "active":
-            continue
+    return matching_record(
+        new, (r for r in lifecycle.records if lifecycle.states[r["id"]] == "active")
+    )
+
+
+def matching_record(new: Record, eligible: Iterable[Record]) -> Duplicate | None:
+    """Compare approved contents or simultaneous proposals without synthetic IDs."""
+    for record in eligible:
         if not _same_place(new, record):
             continue
         if not _periods_overlap(new, record):
@@ -87,12 +93,11 @@ def _same_place(a: Record, b: Record) -> bool:
 
 
 def _periods_overlap(a: Record, b: Record) -> bool:
-    # ISO dates compare as strings; a missing bound is open.
-    a_from = a.get("effective_from") or ""
-    b_from = b.get("effective_from") or ""
-    a_until = a.get("effective_until") or "9999-12-31"
-    b_until = b.get("effective_until") or "9999-12-31"
-    return a_from <= b_until and b_from <= a_until
+    for first, second in ((a, b), (b, a)):
+        start, end = first.get("effective_from"), second.get("effective_until")
+        if start and end and boundary(start) >= boundary(end, end=True):
+            return False
+    return True
 
 
 def _same_essence(a: Record, b: Record) -> bool:
