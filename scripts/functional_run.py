@@ -1749,7 +1749,7 @@ async def archive_lifecycle(executable: Path, project: Path) -> None:
                 client,
                 "search_records",
                 {"kinds": ["archive"]},
-                "No indexed archive matches.",
+                "No relevant matches found.",
             )
     assert meeting.read_text() == "Orders ship on Friday."
 
