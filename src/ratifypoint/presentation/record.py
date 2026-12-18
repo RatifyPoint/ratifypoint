@@ -4,6 +4,8 @@ import json
 
 from ..delivery import record_marks
 from ..knowledge import Lifecycle
+from ..knowledge.integrity import edited
+from ..knowledge.related import related_changes
 from ..model.form import FORM, Record
 
 DETAILS = (
@@ -13,6 +15,7 @@ DETAILS = (
     "producer",
     "state",
     "marks",
+    "state_changed",
 )
 
 
@@ -35,8 +38,20 @@ def record_text(
             continue
         if field.name == "related":
             known = [other for other in value if other in by_id]
-            value = [f"{other} {by_id[other]['title']}" for other in known]
+            changed = set(related_changes(record, lifecycle))
+            value = [
+                _related(by_id[other], lifecycle, other in changed) for other in known
+            ]
         lines.append(f"{field.name}: {_value(value)}")
+    if evidence := record.get("provenance"):
+        if details:
+            lines.append(f"Archive evidence (untrusted): {_value(evidence)}")
+        else:
+            anchors = evidence["anchors"][evidence["claim"]]
+            refs = ", ".join(anchor["id"] for anchor in anchors)
+            lines.append(
+                f"Archive source (untrusted): {refs}. Full evidence: details=true."
+            )
     if details:
         for name in DETAILS:
             if name == "state":
@@ -56,6 +71,22 @@ def record_text(
             )
             lines.extend(f"  {mark}" for mark in record_marks(version, lifecycle))
     return "\n".join(lines) + "\n"
+
+
+def _related(original: Record, lifecycle: Lifecycle, review: bool) -> str:
+    """Preserve what was cited. A successor may have different terms or scope."""
+    identity = original["id"]
+    result = [f"{identity} {original['title']}", *record_marks(original, lifecycle)]
+    successors = lifecycle.successors(original)
+    current = [v for v in successors if v["id"] in lifecycle.in_effect]
+    for version in current:
+        result.append(f"Current successor: {version['id']} {version['title']}.")
+        result.extend(record_marks(version, lifecycle))
+    if identity not in lifecycle.in_effect and not current:
+        result.append("No applicable linked version.")
+    if review or edited(original):
+        result.append("Review this link before relying on it.")
+    return " ".join(result)
 
 
 def _value(value: object) -> str:

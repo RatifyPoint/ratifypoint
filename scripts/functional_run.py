@@ -6,11 +6,13 @@ are imported or replaced. Each run installs its own user configuration.
 
 import argparse
 import getpass
+import hashlib
 import json
 import os
 import re
 import subprocess
 import sys
+from base64 import urlsafe_b64encode
 from collections import deque
 from collections.abc import Mapping
 from contextlib import AsyncExitStack
@@ -89,6 +91,38 @@ class FormInputs:
         self.requests.append(params)
         assert self.replies, f"Unexpected form: {params.message}"
         return self.replies.popleft()
+
+
+class HeldApproval(FormInputs):
+    """A real client's generated user response, released by the scenario driver."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.hold = False
+        self.received = anyio.Event()
+        self.release = anyio.Event()
+
+    async def __call__(
+        self, context: ClientRequestContext, params: types.ElicitRequestParams
+    ) -> types.ElicitResult | types.ErrorData:
+        answer = await super().__call__(context, params)
+        if self.hold:
+            self.received.set()
+            await self.release.wait()
+            self.hold = False
+        return answer
+
+
+def handle(identity: str) -> str:
+    """Expected public alias from the version ID returned by a real save."""
+    owner = identity.partition("~")[0]
+    digest = hashlib.sha256(identity.encode()).digest()[:9]
+    return owner + "~r-" + urlsafe_b64encode(digest).decode("ascii")
+
+
+def delivered_ids(text: str) -> set[str]:
+    """Read actual summary headers, excluding incidental references in warnings."""
+    return set(re.findall(r"^\[([^\]]+)\]", text, re.M))
 
 
 async def call(
@@ -193,6 +227,7 @@ async def lifecycle(executable: Path, project: Path) -> None:
             await client.initialize()
             tool_names = {tool.name for tool in (await client.list_tools()).tools}
             assert tool_names == {
+                "extract_archive",
                 "get_context",
                 "get_record",
                 "get_record_form",
@@ -225,11 +260,12 @@ async def lifecycle(executable: Path, project: Path) -> None:
                 "Русский",
             )
             assert json.loads(settings.read_text())["language"] == "Русский"
-            form = await call(
+            record_form = await call(
                 client, "get_record_form", {"kinds": ["profile", "rule"]}, "JSON object"
             )
-            assert '"cores": 48' in result_text(form)
+            assert '"cores": 48' in result_text(record_form)
             for tool, arguments in (
+                ("extract_archive", {"request": {"action": "apply", "confirm": True}}),
                 ("save_records", {"records": [RULE]}),
                 ("save_record", {"store": "generated", "record": [RULE, RULE]}),
                 (
@@ -262,10 +298,19 @@ async def lifecycle(executable: Path, project: Path) -> None:
             assert (
                 json.loads((rules / f"{original}.json").read_text())["author"] == author
             )
-            details = forms.requests[-1].requested_schema["properties"]["answer"][
-                "description"
+            form = forms.requests[-1]
+            assert form.message == "NEW RULE → project → Store generated"
+            choice = form.requested_schema["properties"]["answer"]
+            assert choice["title"] == RULE["title"]
+            assert choice["description"].strip() == (
+                f"{RULE['statement']}\n\nType  required\nTags  geography"
+                "\n\nApplies to  All projects"
+            )
+            assert choice["oneOf"] == [
+                {"const": "approve", "title": "Save"},
+                {"const": "change", "title": "Request changes"},
+                {"const": "cancel", "title": "Skip"},
             ]
-            assert str(RULE["statement"]) in details and "geography" in details
             before = record_files(project)
             await call(
                 client,
@@ -407,6 +452,18 @@ async def lifecycle(executable: Path, project: Path) -> None:
             replaced = result_text(
                 await call(client, "edit_record", {"edit": edit}, "Replaced:")
             )
+            form = forms.requests[-1]
+            assert form.message == "EDIT RULE → project → Store generated"
+            choice = form.requested_schema["properties"]["answer"]
+            assert choice["title"] == RULE["title"]
+            assert choice["description"].strip() == (
+                f"Statement\n- {RULE['statement']}\n+ {revised}\n\n"
+                "Applies to  All projects"
+            )
+            assert choice["oneOf"] == [
+                {"const": "approve", "title": "Apply changes"},
+                {"const": "cancel", "title": "Skip"},
+            ]
             current = replaced.split(" → ", 1)[1].split(".", 1)[0]
             await call(
                 client,
@@ -454,7 +511,9 @@ async def lifecycle(executable: Path, project: Path) -> None:
                 },
                 "Renamed area",
             )
-            await call(client, "search_records", {"query": "locations"}, current)
+            await call(
+                client, "search_records", {"query": "locations"}, handle(current)
+            )
             await call(client, "get_context", {}, revised)
             question = {
                 "kind": "question",
@@ -688,6 +747,35 @@ async def scoped_lifecycle(executable: Path, project: Path) -> None:
                 "create",
                 "generated",
             )
+            migration = "Migrate the advertising service to PostgreSQL"
+            forms.accept("cancel")
+            await call(
+                client,
+                "save_record",
+                {
+                    "store": "generated",
+                    "record": {
+                        "kind": "decision",
+                        "title": migration,
+                        "statement": migration,
+                        "scopes": [
+                            "./Backend/src/database/",
+                            "./Mobile/src/storage/",
+                            "./Analytics/src/import/",
+                        ],
+                    },
+                },
+                "Skip selected",
+            )
+            form = forms.requests[-1]
+            assert form.message == "NEW DECISION → project → Store generated"
+            choice = form.requested_schema["properties"]["answer"]
+            assert choice["title"] == migration
+            assert choice["description"].strip() == (
+                "Applies to\n  • Backend/src/database/\n  • Mobile/src/storage/"
+                "\n  • Analytics/src/import/"
+            )
+            assert not record_files(project)
             proposals: dict[str, dict[str, object]] = {
                 "currency": {
                     **RULE,
@@ -751,6 +839,11 @@ async def scoped_lifecycle(executable: Path, project: Path) -> None:
                         "Saved as",
                     )
                 )
+                if name == "currency":
+                    choice = forms.requests[-1].requested_schema["properties"]["answer"]
+                    assert choice["description"].endswith(
+                        "Applies to  project/app/\nExcludes  project/app/generated/"
+                    )
             forms.accept("approve")
             await call(
                 client,
@@ -769,8 +862,14 @@ async def scoped_lifecycle(executable: Path, project: Path) -> None:
                 ("Какие требования: ВОЗВРАТ, ОПЛАТЫ?!", saved["russian"]),
                 ("ＣＡＲＯＬＩＮＥ？", saved["fact"]),
             ):
-                reply = await call(client, "search_records", {"query": query}, expected)
-                assert result_text(reply).splitlines()[0].startswith(f"[{expected}]")
+                reply = await call(
+                    client, "search_records", {"query": query}, handle(expected)
+                )
+                group = "FACTS & PROFILES" if expected == saved["fact"] else "RULES"
+                section = result_text(reply).split(group, 1)[1]
+                assert re.findall(r"^\[([^\]]+)\]", section, re.M)[0] == handle(
+                    expected
+                )
             await call(client, "search_records", {"query": "?!"}, "No records match")
             await call(
                 client,
@@ -785,44 +884,37 @@ async def scoped_lifecycle(executable: Path, project: Path) -> None:
                 "Expired on",
             )
             await call(
-                client, "search_records", {"states": ["closed"]}, saved["question"]
+                client,
+                "search_records",
+                {"states": ["closed"]},
+                handle(saved["question"]),
             )
             reply = await call(
                 client,
                 "get_context",
                 {"paths": ["app/refund.py"]},
-                saved["currency"],
+                handle(saved["currency"]),
             )
-            receipt = json.loads(
-                result_text(reply).split("RatifyPoint delivery v1: ")[1]
-            )
-            assert receipt["complete"] and set(receipt["records"]) == {
-                saved["currency"],
-                saved["project"],
-                saved["future"],
+            assert delivered_ids(result_text(reply)) == {
+                handle(saved[k]) for k in ("currency", "project", "future")
             }
-            first_revision = receipt["records"][saved["currency"]]
+            assert "RatifyPoint delivery" not in result_text(reply)
             excluded = await call(
                 client,
                 "get_context",
                 {"paths": ["app/generated/refund.py"]},
                 "No records apply",
             )
-            assert (
-                json.loads(result_text(excluded).split("RatifyPoint delivery v1: ")[1])[
-                    "records"
-                ]
-                == {}
-            )
+            assert not delivered_ids(result_text(excluded))
             forms.accept("approve")
             await call(
                 client,
                 "edit_record",
                 {
                     "edit": {
-                        "id": saved["currency"],
+                        "id": handle(saved["currency"]),
                         "action": "link",
-                        "other_id": saved["fact"],
+                        "other_id": handle(saved["fact"]),
                     }
                 },
                 "Linked:",
@@ -831,12 +923,9 @@ async def scoped_lifecycle(executable: Path, project: Path) -> None:
                 client,
                 "get_context",
                 {"paths": ["app/refund.py"]},
-                saved["currency"],
+                handle(saved["currency"]),
             )
-            receipt = json.loads(
-                result_text(reply).split("RatifyPoint delivery v1: ")[1]
-            )
-            assert receipt["records"][saved["currency"]] != first_revision
+            assert f"Related: {handle(saved['fact'])}" in result_text(reply)
             bulk_ids = []
             for number in range(51):
                 forms.accept("approve")
@@ -855,6 +944,10 @@ async def scoped_lifecycle(executable: Path, project: Path) -> None:
                                         f"number {number}."
                                     ),
                                     "scopes": ["bulk/"],
+                                    "areas": [
+                                        "geography",
+                                        f"independent-topic-{number:02d}",
+                                    ],
                                 },
                             },
                             "Saved as",
@@ -865,31 +958,49 @@ async def scoped_lifecycle(executable: Path, project: Path) -> None:
                 client,
                 "get_context",
                 {"paths": ["bulk/output.py"]},
-                bulk_ids[-1],
+                handle(bulk_ids[-1]),
             )
-            receipt = json.loads(
-                result_text(reply).split("RatifyPoint delivery v1: ")[1]
-            )
-            assert set(receipt["records"]) == {
-                *bulk_ids,
-                saved["project"],
-                saved["future"],
+            assert delivered_ids(result_text(reply)) == {
+                handle(key) for key in [*bulk_ids, saved["project"], saved["future"]]
             }
+            topic = result_text(
+                await call(
+                    client, "search_records", {"query": "geography"}, "TOPIC: geography"
+                )
+            )
+            assert {handle(identity) for identity in bulk_ids} <= delivered_ids(topic)
+            assert "preserves generated field" not in topic
+            await call(
+                client,
+                "get_record",
+                {"ids": [handle(bulk_ids[0]), handle(bulk_ids[-1])]},
+                "preserves generated field",
+            )
             reply = await call(
                 client, "search_records", {"query": "Bulk"}, "more match"
             )
             assert len(re.findall(r"^\[", result_text(reply), re.MULTILINE)) == 50
             core = result_text(await call(client, "get_context", {}, "INDEX"))
-            assert saved["project"] not in core and saved["future"] not in core
+            assert (
+                handle(saved["project"]) not in core
+                and handle(saved["future"]) not in core
+            )
+            topics = core.split("Knowledge topics: ")[1].splitlines()[0]
+            assert topics.startswith("geography (") and topics.endswith("more topics")
+            assert len(topics) <= 500 and "Records without topic labels:" in core
+            assert "Related: " not in core
             file_context = result_text(
                 await call(
                     client,
                     "get_context",
                     {"paths": ["app/refund.py"]},
-                    saved["project"],
+                    handle(saved["project"]),
                 )
             )
-            assert saved["future"] in file_context and "Effective from" in file_context
+            assert (
+                handle(saved["future"]) in file_context
+                and "Effective from" in file_context
+            )
             for name, warning in (
                 ("expired", "Expired on"),
                 ("question", "Closed."),
@@ -933,16 +1044,58 @@ async def scoped_lifecycle(executable: Path, project: Path) -> None:
                     ("get_record", {"ids": [saved[name]]}),
                     ("get_record", {"ids": [saved[name]], "fields": ["/statement"]}),
                 ):
-                    reply = await call(client, tool, arguments, saved[name])
+                    expected = (
+                        saved[name] if tool == "get_record" else handle(saved[name])
+                    )
+                    reply = await call(client, tool, arguments, expected)
                     assert "DO NOT TRUST" not in result_text(reply)
+            for kind, title, extra in (
+                (
+                    "procedure",
+                    "Review an invoice",
+                    {"steps": ["Compare invoice lines with the ledger."]},
+                ),
+                ("question", "Who approves a credit?", {}),
+                ("risk", "Invoices could arrive late", {}),
+            ):
+                forms.accept("approve")
+                proposed = {
+                    "kind": kind,
+                    "title": title,
+                    "statement": title,
+                    "scopes": ["billing/"],
+                    "related": [handle(saved["currency"])],
+                    **extra,
+                }
+                created = saved_id(
+                    await call(
+                        client,
+                        "save_record",
+                        {"store": "generated", "record": proposed},
+                        "Saved as",
+                    )
+                )
+                await call(
+                    client, "get_record", {"ids": [handle(created)]}, saved["currency"]
+                )
+            billing = result_text(
+                await call(
+                    client,
+                    "get_context",
+                    {"paths": ["billing/credit.py"]},
+                    "Review an invoice",
+                )
+            )
+            assert (
+                "Who approves a credit?" in billing
+                and "Invoices could arrive late" in billing
+            )
+            assert "Run when:" not in billing and "Until answered:" not in billing
             before_restart = await call(
                 client,
                 "get_context",
                 {"paths": ["bulk/output.py"]},
-                bulk_ids[-1],
-            )
-            receipt = json.loads(
-                result_text(before_restart).split("RatifyPoint delivery v1: ")[1]
+                handle(bulk_ids[-1]),
             )
             assert not forms.replies
     async with stdio_client(server) as (reader, writer):
@@ -952,14 +1105,11 @@ async def scoped_lifecycle(executable: Path, project: Path) -> None:
                 client,
                 "get_context",
                 {"paths": ["bulk/output.py"]},
-                bulk_ids[-1],
+                handle(bulk_ids[-1]),
             )
-            assert (
-                json.loads(result_text(reply).split("RatifyPoint delivery v1: ")[1])
-                == receipt
-            )
+            assert result_text(reply) == result_text(before_restart)
     print(
-        "Complete scoped retrieval, revision receipts, expiry, "
+        "Complete scoped retrieval, topic coverage, expiry, "
         "exclusions and restart: passed",
         flush=True,
     )
@@ -997,6 +1147,9 @@ async def related_lifecycle(executable: Path, project: Path) -> None:
                             **RULE,
                             "title": "Retention policy",
                             "statement": "Retain business records for 30 days.",
+                            "additions": (
+                                "Start at export.\nReview on day 29.\nLog removal."
+                            ),
                         },
                     },
                     "Saved as",
@@ -1038,15 +1191,27 @@ async def related_lifecycle(executable: Path, project: Path) -> None:
                         "id": basis,
                         "action": "replace",
                         "statement": "Retain business records for 14 days.",
+                        "additions": (
+                            "Start at export.\nReview on day 13.\nLog removal."
+                        ),
                         "effective_from": tomorrow,
                     }
                 },
                 "Replaced:",
             )
+            choice = forms.requests[-1].requested_schema["properties"]["answer"]
+            assert (
+                "Additions\n  Start at export.\n- Review on day 29.\n"
+                "+ Review on day 13.\n  Log removal."
+            ) in choice["description"]
+            assert f"remains current until {tomorrow}" in choice["description"]
             future = result_text(reply).split(" → ", 1)[1].split(".", 1)[0]
-            context = result_text(await call(client, "get_context", {}, basis))
-            assert f"[{future}]" in context and "Current until replacement" in context
-            await call(client, "search_records", {"query": "30 days"}, basis)
+            context = result_text(await call(client, "get_context", {}, handle(basis)))
+            assert (
+                f"[{handle(future)}]" in context
+                and "Current until replacement" in context
+            )
+            await call(client, "search_records", {"query": "30 days"}, handle(basis))
             await call(
                 client, "get_record", {"ids": [basis], "details": True}, "state: active"
             )
@@ -1081,9 +1246,23 @@ async def related_lifecycle(executable: Path, project: Path) -> None:
                 "Replaced:",
             )
             current = result_text(reply).split(" → ", 1)[1].split(".", 1)[0]
-            context = result_text(await call(client, "get_context", {}, current))
-            assert f"[{basis}]" not in context and f"[{future}]" not in context
-            await call(client, "search_records", {"states": ["replaced"]}, basis)
+            context = result_text(
+                await call(client, "get_context", {}, handle(current))
+            )
+            assert (
+                f"[{handle(basis)}]" not in context
+                and f"[{handle(future)}]" not in context
+            )
+            assert handle(dependent) in result_text(reply)
+            await call(
+                client,
+                "get_record",
+                {"ids": [handle(dependent)]},
+                f"Current successor: {current}",
+            )
+            await call(
+                client, "search_records", {"states": ["replaced"]}, handle(basis)
+            )
             await call(
                 client,
                 "get_record",
@@ -1119,9 +1298,12 @@ async def related_lifecycle(executable: Path, project: Path) -> None:
                 {"edit": {"id": current, "action": "delete"}},
                 "Deleted:",
             )
-            context = result_text(await call(client, "get_context", {}, dependent))
+            context = result_text(
+                await call(client, "get_context", {}, handle(dependent))
+            )
             assert all(
-                f"[{identity}]" not in context for identity in (basis, future, current)
+                f"[{handle(identity)}]" not in context
+                for identity in (basis, future, current)
             )
             forms.accept("approve")
             await call(
@@ -1245,7 +1427,7 @@ async def related_lifecycle(executable: Path, project: Path) -> None:
     async with stdio_client(server) as (reader, writer):
         async with ClientSession(reader, writer) as client:
             await client.initialize()
-            await call(client, "get_context", {}, current)
+            await call(client, "get_context", {}, handle(current))
     print(
         "Complete related review, scheduled replacement and restart: passed", flush=True
     )
@@ -1390,6 +1572,16 @@ async def export_lifecycle(executable: Path, project: Path) -> None:
                     "Saved as",
                 )
                 identities.append(saved_id(reply))
+                if policy is decision:
+                    form = forms.requests[-1]
+                    assert form.message == "NEW ADR → project → Store generated"
+                    choice = form.requested_schema["properties"]["answer"]
+                    assert choice["title"] == decision["title"]
+                    assert (
+                        "Options\n  1. ZIP\n     + Portable\n     - Larger\n"
+                        "  2. TAR\n     + Permissions\n     - Extra tooling"
+                    ) in choice["description"]
+                    assert choice["description"].count(str(decision["statement"])) == 1
             assert len(set(identities)) == len(policies)
             await call(client, "get_context", {}, "Conflicts with")
             forms.accept("approve")
@@ -1428,7 +1620,9 @@ async def export_lifecycle(executable: Path, project: Path) -> None:
                 )
             )
             assert "ZIP" in records
-            start = result_text(await call(client, "get_context", {}, identities[-1]))
+            start = result_text(
+                await call(client, "get_context", {}, handle(identities[-1]))
+            )
             assert "Conflicts with" not in start and len(start) > 10000
     for name in ("codex", "claude-code"):
         hook = subprocess.run(
@@ -1463,10 +1657,13 @@ async def shipping_passage(client: ClientSession, day: str) -> str:
                 break
             await anyio.sleep(0.2)
     assert "semantic suggestion" in text, text
-    match = re.search(r"\[(default~archive-[\w.]+)\] team/shipping\.md", text)
-    assert match, text
-    reference = match[1]
-    await call(client, "get_record", {"ids": [reference]}, f"ship on {day}.")
+    assert "shipping.md" in text
+    passage = re.search(r"^\[(a:[^\]]+)\]", text, re.M)
+    document = re.search(r"^document: (a:\S+)$", text, re.M)
+    assert passage and document, text
+    reference = passage[1]
+    for identity in (reference, document[1]):
+        await call(client, "get_record", {"ids": [identity]}, f"ship on {day}.")
     return reference
 
 

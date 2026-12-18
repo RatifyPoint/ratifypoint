@@ -1,5 +1,13 @@
 # Public releases
 
+## 2026.12.4 · 2026-12-18
+
+- Review each proposal with its project, destination store and applicable paths. Compare edited lines directly and request a correction before saving a new record.
+- Search a local archive with shorter citations, source locations and file times. Read a document in one request with continuation for long text. The index reuses unchanged passage embeddings.
+- Ask an agent to [extract proposals](docs/REFERENCE.md#archive-extraction) from selected sources. This experimental workflow uses the agent's model and requires your approval for each change.
+- Find topics in the startup context and see when a linked decision has changed. Existing full record IDs still work.
+- **Breaking change.** The `report` command and delivery receipts are gone. Use `ratifypoint get_context path/to/file` for current guidance. Read the [upgrade and rollback notes](docs/installation.md#from-2026123) before writing to shared stores.
+
 ## 2026.12.3 · 2026-12-17
 
 - Connect local archives, search files offline across languages and verify passages against the indexed document revision.

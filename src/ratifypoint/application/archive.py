@@ -132,7 +132,7 @@ class ArchiveSession:
         if workspace.project.embedded:
             with self.lock:
                 self.roots.add(workspace.project.root)
-        # Background index health must not change record delivery or its receipts.
+        # Background index health must not change record delivery.
         if (
             not isinstance(ctx.params, SearchRecordsParams)
             or not ctx.params.includes_archive

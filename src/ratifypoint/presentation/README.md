@@ -10,7 +10,7 @@ The texts of `get_record`, `search_records`, `get_record_form`, a record in word
 | `search_text(lifecycle, query, kinds, states)` | dated record view, query, kinds, states | at most 50 context lines in relevance order, each with where it applies and expiry marks |
 | `form_text(kinds, language)` | kinds, the language of records | the fields of the kinds, their rules, an example, the language line |
 | `errors_text(errors)` | form error lines | `N errors. Fix and call again.` and the lines |
-| `window.head_lines(record)` | a record | the short header of a record window: `kind: title`, `Applies to: …`, the statement on one line |
+| `window.RecordReview` | current project scope keys and record snapshot | titles, complete proposal contents, changed fields and applicable paths for direct confirmation |
 | `window.card(record)` | a record | the whole record in words: the head, the other fields named in words, the question it answers, `Tags (for search)` |
 
 ## Main logic
@@ -24,7 +24,7 @@ The texts of `get_record`, `search_records`, `get_record_form`, a record in word
   restrictions alongside typed hardware values. Database connections are described
   as services; a full database example is in the public reference. Rendering and
   model validation are unchanged.
-- **Windows and answers** show no JSON: lists by semicolons, objects as `name: value`, scopes as written (`./` for the whole project).
-
-Full save contents are included in form details before approval. Profile properties
-are formatted as JSON so types and nesting remain visible.
+- **Confirmation** shows the title once, followed by distinct content, structured
+  lists and a separate scope block. Replacements show the old and new values of
+  changed fields. Profile properties use JSON to preserve types and nesting.
+  Save receipts retain the machine-readable ID and stored paths.

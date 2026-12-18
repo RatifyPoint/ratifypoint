@@ -11,7 +11,14 @@ from .lifecycle import Lifecycle
 def conflicts(lifecycle: Lifecycle) -> dict[str, set[str]]:
     """Active records marked as conflicting, each with the ids it conflicts with."""
     active = [
-        record for record in lifecycle.records if record["id"] in lifecycle.in_effect
+        record
+        for record in lifecycle.records
+        if record["id"] in lifecycle.in_effect
+        and (
+            record.get("replaces")
+            or record["kind"] == "profile"
+            or (record["kind"] == "fact" and record.get("key"))
+        )
     ]
     found: dict[str, set[str]] = {}
     for a, b in combinations(active, 2):

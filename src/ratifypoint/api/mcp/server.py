@@ -24,6 +24,7 @@ from ...request.parameters import (
     MAX_RECORDS,
     SEARCH_KINDS,
     EditRecordParams,
+    ExtractionParams,
     GetContextParams,
     GetRecordFormParams,
     GetRecordParams,
@@ -35,6 +36,18 @@ from .texts import DESCRIPTIONS, INSTRUCTIONS
 
 TEXTS = {"type": "array", "items": {"type": "string"}}
 SCHEMAS: dict[str, dict[str, Any]] = {
+    "extract_archive": {
+        "properties": {
+            "request": {
+                "type": "object",
+                "description": (
+                    "One action. Start with action=start and paths relative to "
+                    "source. Continue with run, batch and rows. No approval argument."
+                ),
+            }
+        },
+        "required": ["request"],
+    },
     "get_context": {
         "properties": {
             "paths": {
@@ -180,6 +193,7 @@ SCHEMAS: dict[str, dict[str, Any]] = {
     },
 }
 for tool in (
+    "extract_archive",
     "save_record",
     "edit_record",
     "get_record_form",
@@ -204,22 +218,18 @@ CHANGES = types.ToolAnnotations(
     open_world_hint=False,
 )
 ANNOTATIONS = {
+    "extract_archive": types.ToolAnnotations(
+        read_only_hint=False,
+        destructive_hint=True,
+        open_world_hint=False,
+        idempotent_hint=False,
+    ),
     "get_context": READ_ONLY,
     "get_record": READ_ONLY,
     "search_records": READ_ONLY,
     "get_record_form": READ_ONLY,
     "save_record": CHANGES,
     "edit_record": CHANGES,
-}
-LABELS = {
-    "approve": "Yes",
-    "cancel": "Skip",
-    "change": "Change",
-    "other": "Other",
-    "replace": "Replace",
-    "keep_existing": "Keep existing",
-    "keep": "Keep",
-    "delete": "Delete",
 }
 Context = ServerRequestContext[Any]
 
@@ -374,6 +384,15 @@ class Adapter:
                 return None
             return anyio.from_thread.run(_elicit, request, window)
 
+        if name == "extract_archive":
+            extraction = ExtractionParams(args.proposal("request"), store=store)
+            return call.run(
+                application.extract_archive,
+                extraction,
+                cwd=cwd,
+                home=self.home,
+                ask=ask,
+            )
         if name == "save_record":
             proposal = SaveRecordParams(args.proposal("record"), store=store)
             return call.run(
@@ -424,23 +443,17 @@ async def _elicit(request: Context, window: Window) -> Answer | None:
 
 
 def _schema(window: Window) -> dict[str, Any]:
-    """The choice of options with the details under it, and the text field."""
-    if not window.options:
-        text = {"type": "string", "title": window.field, "description": window.question}
-        return {"type": "object", "properties": {"text": text}, "required": ["text"]}
-    answer: dict[str, Any] = {
-        "type": "string",
-        "title": window.question,
-        "oneOf": [
-            {"const": option, "title": LABELS[option]} for option in window.options
-        ],
-    }
+    """Encode the proposal once across the message, field title and description."""
+    name = "answer" if window.options else "text"
+    field: dict[str, object] = {"type": "string", "title": window.title}
     if window.details:
-        answer["description"] = window.details
-    properties: dict[str, Any] = {"answer": answer}
-    if window.field is not None:
-        properties["text"] = {"type": "string", "title": window.field}
-    return {"type": "object", "properties": properties, "required": ["answer"]}
+        field["description"] = "\n" + window.details
+    if window.options:
+        field["oneOf"] = [
+            {"const": option, "title": label}
+            for option, label in window.options.items()
+        ]
+    return {"type": "object", "properties": {name: field}, "required": [name]}
 
 
 def create_server(

@@ -13,8 +13,11 @@ from datetime import date, datetime
 from pathlib import PurePosixPath, PureWindowsPath
 from typing import Any
 
+from pydantic import ValidationError
+
 from .json import json_value
 from .profile import profile_properties
+from .provenance import Provenance
 from .scope import STORE_WIDE
 
 # A saved record: form fields plus the fields RatifyPoint sets.
@@ -59,6 +62,7 @@ SERVICE_ORDER = (
     "answered_by",
     "marks",
     "state_changed",
+    "provenance",
     "knowledge_hash",
     "format_version",
 )
@@ -127,28 +131,34 @@ KIND_FIELDS: dict[str, tuple[Field, ...]] = {
             "known_how",
             "enum",
             required=True,
-            values=("verified", "user-stated", "agent-inferred", "assumption"),
+            values=(
+                "verified",
+                "user-stated",
+                "agent-inferred",
+                "assumption",
+                "source-stated",
+            ),
         ),
         Field("observed_at", "date"),
         Field("key", "text"),
         Field("value", "text"),
     ),
     "risk": (
-        Field("likelihood", "enum", required=True, values=LEVELS),
-        Field("impact", "enum", required=True, values=LEVELS),
+        Field("likelihood", "enum", values=LEVELS),
+        Field("impact", "enum", values=LEVELS),
         Field("mitigation", "text"),
     ),
     "procedure": (
-        Field("trigger", "text", required=True),
+        Field("trigger", "text"),
         Field("steps", "texts", required=True, limit=500, min_items=1, max_items=50),
-        Field("expected_result", "text", required=True),
+        Field("expected_result", "text"),
         Field("preconditions", "text"),
         Field("abort_when", "text"),
         Field("must_not", "text"),
         Field("rollback", "text"),
     ),
     "question": (
-        Field("until_answered", "text", required=True),
+        Field("until_answered", "text"),
         Field("resolution_criteria", "text"),
         Field("ask", "text"),
     ),
@@ -230,6 +240,7 @@ def stored_errors(record: Mapping[str, object]) -> list[str]:
             Field("replaces", "texts"),
             Field("answered_by", "text"),
             Field("knowledge_hash", "text", required=True),
+            Field("provenance", "json_object"),
             Field(
                 "marks",
                 "object",
@@ -244,6 +255,7 @@ def stored_errors(record: Mapping[str, object]) -> list[str]:
                 "object",
                 fields=(
                     Field("by", "author", required=True),
+                    Field("provenance", "json_object"),
                     Field("at", "timestamp", required=True),
                     Field(
                         "confirmation",
@@ -257,6 +269,17 @@ def stored_errors(record: Mapping[str, object]) -> list[str]:
         "",
         "stored record",
     )
+    for owner in (record, record.get("state_changed")):
+        if isinstance(owner, Mapping) and "provenance" in owner:
+            try:
+                evidence = Provenance.model_validate(owner["provenance"])
+            except ValidationError as exc:
+                errors.append(
+                    "provenance: " + exc.errors(include_input=False)[0]["msg"]
+                )
+            else:
+                if set(evidence.fields) - knowledge.keys():
+                    errors.append("provenance: unknown record fields.")
     version = record.get("format_version")
     if type(version) is not int or version != FORMAT_VERSION:
         errors.append(f"format_version: expected {FORMAT_VERSION}, got {version!r}.")

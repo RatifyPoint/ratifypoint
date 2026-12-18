@@ -71,7 +71,7 @@ Ask the outgoing team to identify the exceptions that have caused repeat
 incidents. Pick one and ask the incoming team to find the rule, its reason,
 its author, and the decision it replaced. If a review turns up a stale rule,
 confirm a replacement and distribute the change. For a missed file-specific
-rule, inspect the [local delivery report](privacy.md#what-can-a-delivery-report-show).
+rule, check its scopes, exclusions and [current context](privacy.md#how-can-i-inspect-applicable-guidance).
 
 ## Measure the cost of an accepted change
 
@@ -84,11 +84,10 @@ model and review standard comparable and include failed attempts.
 | Did the result meet the requirements on the first attempt? | Reviewer decisions, corrections and defects found after acceptance |
 | How much work did people do? | Time spent explaining, investigating, reviewing and fixing, plus time maintaining records |
 | How much did you spend on models? | Input, cached input and output tokens, retries and actual charges from client or provider usage reports |
-| Did the relevant rules reach the client? | Local evidence for covered file edits from `ratifypoint report` |
+| Did the solution satisfy the applicable rules? | Compare the result with the relevant requirements and exceptions |
 
 Divide total model charges and labor costs, including setup and upkeep,
 by the number of accepted changes. Compare quality alongside cost. Report
-time separately if you have no agreed labor rate. RatifyPoint's delivery
-report does not calculate token costs, savings or return on investment.
+time separately if you have no agreed labor rate.
 
 [Team setup](team-setup.md) · [Storage and privacy](privacy.md) · [CLI reference](REFERENCE.md#6-cli)

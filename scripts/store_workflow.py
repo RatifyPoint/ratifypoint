@@ -10,7 +10,16 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import anyio
-from functional_run import FormInputs, call, environment, result_text, run_cli, saved_id
+from functional_run import (
+    FormInputs,
+    call,
+    delivered_ids,
+    environment,
+    handle,
+    result_text,
+    run_cli,
+    saved_id,
+)
 from mcp.client.session import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
@@ -84,7 +93,12 @@ async def save(
         arguments["cwd"] = str(cwd)
     forms.accept("approve")
     reply = await call(client, "save_record", arguments, "Saved as")
-    assert f"Store: {destination}" in forms.requests[-1].message
+    form = forms.requests[-1]
+    assert form.message.endswith(f" → Store {destination}")
+    choice = form.requested_schema["properties"]["answer"]
+    assert choice["title"] == title and title not in choice["description"]
+    if scope == ".":
+        assert choice["description"].endswith("Applies to  Entire project")
     return saved_id(reply)
 
 
@@ -210,6 +224,7 @@ async def run(executable: Path, workspace: Path) -> None:
         common = await save(
             client, forms, "Generated protocol uses cents", "./", "acme", cwd=mobile
         )
+        assert forms.requests[-1].message == "NEW RULE → acme/Mobile → Store acme"
         scoped = await save(
             client, forms, "Use EUR for refund currency", "./acme/API/payments/", "acme"
         )
@@ -291,22 +306,31 @@ async def run(executable: Path, workspace: Path) -> None:
                 *expected,
             ]
             start_context = notice["hookSpecificOutput"]["additionalContext"]
-            assert summary not in start_context and (local_index in start_context) == (
-                project_root == api
-            )
+            assert handle(summary) not in start_context and (
+                handle(local_index) in start_context
+            ) == (project_root == api)
         api_context = result_text(
-            await call(client, "get_context", {"paths": ["payments/refund.py"]}, scoped)
+            await call(
+                client, "get_context", {"paths": ["payments/refund.py"]}, handle(scoped)
+            )
         )
-        assert personal in api_context
+        assert handle(personal) in api_context
         registry = first / "config/ratifypoint/settings.json"
         snapshot = registry.read_bytes(), registry.stat().st_mtime_ns
         phone = result_text(
-            await call(client, "get_context", {"cwd": str(mobile)}, common)
+            await call(client, "get_context", {"cwd": str(mobile)}, handle(common))
         )
-        assert scoped not in phone and api_only not in phone and embedded in phone
-        await call(client, "get_context", {}, api_only)
+        assert (
+            handle(scoped) not in phone
+            and handle(api_only) not in phone
+            and handle(embedded) in phone
+        )
+        await call(client, "get_context", {}, handle(api_only))
         await call(
-            client, "search_records", {"query": "refund", "cwd": str(mobile)}, scoped
+            client,
+            "search_records",
+            {"query": "refund", "cwd": str(mobile)},
+            handle(scoped),
         )
         assert (registry.read_bytes(), registry.stat().st_mtime_ns) == snapshot
         mixed = result_text(
@@ -314,17 +338,10 @@ async def run(executable: Path, workspace: Path) -> None:
                 client,
                 "get_context",
                 {"cwd": str(mobile), "paths": ["app.py", str(billing / "refund.py")]},
-                scoped,
+                handle(scoped),
             )
         )
-        lines = [
-            line
-            for line in mixed.splitlines()
-            if line.startswith("RatifyPoint delivery v1: ")
-        ]
-        assert len(lines) == 1
-        evidence = json.loads(lines[0].split(": ", 1)[1])
-        assert evidence["complete"] and {personal, scoped} <= evidence["records"].keys()
+        assert {handle(personal), handle(scoped)} <= delivered_ids(mixed)
         forms.accept("cancel")
         await call(
             client,
@@ -353,16 +370,21 @@ async def run(executable: Path, workspace: Path) -> None:
             == revised["author"]
         )
         await call(client, "get_record", {"ids": [current], "history": True}, scoped)
-        await call(client, "get_context", {"paths": ["payments/refund.py"]}, personal)
+        await call(
+            client, "get_context", {"paths": ["payments/refund.py"]}, handle(personal)
+        )
         settings = json.loads(profile.read_text())
         settings["exclude_paths"] = [str(billing)]
         profile.write_text(json.dumps(settings))
         excluded = result_text(
             await call(
-                client, "get_context", {"paths": ["payments/refund.py"]}, current
+                client,
+                "get_context",
+                {"paths": ["payments/refund.py"]},
+                handle(current),
             )
         )
-        assert personal not in excluded
+        assert handle(personal) not in excluded
         assert (
             run_cli(
                 executable, api, first, "get_context", "payments/refund.py"
@@ -372,7 +394,7 @@ async def run(executable: Path, workspace: Path) -> None:
         child = billing / "nested"
         child.mkdir()
         startup = result_text(
-            await call(client, "get_context", {"cwd": str(child)}, common)
+            await call(client, "get_context", {"cwd": str(child)}, handle(common))
         )
         assert "Stores: backend, acme" in startup
         assert (
@@ -393,15 +415,12 @@ async def run(executable: Path, workspace: Path) -> None:
         profile.write_text(json.dumps(settings))
         requested = ["payments/refund.py", "payments/nested/refund.py"]
         mixed = result_text(
-            await call(client, "get_context", {"paths": requested}, personal)
+            await call(client, "get_context", {"paths": requested}, handle(personal))
         )
         included, restricted = mixed.split(
             "RatifyPoint records for payments/nested/refund.py"
         )
-        assert (
-            personal in included
-            and personal not in restricted.split("RatifyPoint delivery v1:")[0]
-        )
+        assert handle(personal) in included and handle(personal) not in restricted
         assert (
             mixed.rstrip()
             == run_cli(executable, api, first, "get_context", *requested).rstrip()
@@ -411,7 +430,7 @@ async def run(executable: Path, workspace: Path) -> None:
         run_cli(executable, api, first, "store", "disconnect", "backend")
         run_cli(executable, api, first, "store", "disconnect", "acme")
         after = result_text(await call(client, "get_context", {}, "Stores: default"))
-        assert common not in after and embedded not in after
+        assert handle(common) not in after and handle(embedded) not in after
         await call(
             client,
             "get_record",
@@ -443,19 +462,19 @@ async def run(executable: Path, workspace: Path) -> None:
     shutil.copytree(shared, shared_copy)
     async with client_for(executable, phone_copy, second, forms) as client:
         initial = result_text(await call(client, "get_context", {}, "default"))
-        assert common not in initial and embedded not in initial
+        assert handle(common) not in initial and handle(embedded) not in initial
         run_cli(executable, phone_copy, second, "store", "connect", str(shared_copy))
-        after = result_text(await call(client, "get_context", {}, common))
-        assert embedded not in after and personal not in after
+        after = result_text(await call(client, "get_context", {}, handle(common)))
+        assert handle(embedded) not in after and handle(personal) not in after
         moved = shared_copy.rename(workspace / "moved-library")
         run_cli(executable, phone_copy, second, "store", "connect", str(moved))
-        await call(client, "get_context", {}, common)
+        await call(client, "get_context", {}, handle(common))
         external = workspace / "unmarked" / "phone"
         external.mkdir(parents=True)
         unrelated = result_text(
             await call(client, "get_context", {"cwd": str(external)}, "default")
         )
-        assert common not in unrelated and api_only not in unrelated
+        assert handle(common) not in unrelated and handle(api_only) not in unrelated
         await call(
             client,
             "get_record",
@@ -469,18 +488,18 @@ async def run(executable: Path, workspace: Path) -> None:
         (discovered / ".ratifypoint/settings.json").write_text(
             json.dumps({"project": "acme/Next"})
         )
-        await call(client, "get_context", {"cwd": str(discovered)}, common)
+        await call(client, "get_context", {"cwd": str(discovered)}, handle(common))
         await call(
             client,
             "search_records",
             {"cwd": str(discovered), "query": "refund"},
-            current,
+            handle(current),
         )
         (phone_copy / ".ratifypoint/settings.json").unlink()
         unmanaged = result_text(
             await call(client, "get_context", {}, "Stores: default")
         )
-        assert common not in unmanaged
+        assert handle(common) not in unmanaged
     # Two independent branches each create an embedded store before receiving the other.
     repository = workspace / "integration"
     repository.mkdir()
@@ -521,8 +540,10 @@ async def run(executable: Path, workspace: Path) -> None:
     checkout = workspace / "downloaded"
     git(workspace, "clone", str(repository), str(checkout))
     async with client_for(executable, checkout, second, forms) as client:
-        merged = result_text(await call(client, "get_context", {}, branch_rules[0]))
-        assert branch_rules[1] in merged
+        merged = result_text(
+            await call(client, "get_context", {}, handle(branch_rules[0]))
+        )
+        assert handle(branch_rules[1]) in merged
         await approve(
             client,
             forms,
@@ -547,11 +568,13 @@ async def run(executable: Path, workspace: Path) -> None:
             text=True,
         )
         delivered = json.loads(hook.stdout)["hookSpecificOutput"]["additionalContext"]
-        assert branch_rules[0] in delivered and branch_rules[1] not in delivered
+        assert (
+            handle(branch_rules[0]) in delivered
+            and handle(branch_rules[1]) not in delivered
+        )
     for command in (
         ["store", "list"],
         ["get_context", "payments/refund.py"],
-        ["report"],
     ):
         subprocess.run(
             [executable, *command],

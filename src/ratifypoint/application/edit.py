@@ -1,25 +1,27 @@
 """edit_record: plan one change, confirm its contents, then persist it."""
 
-import json
 from dataclasses import dataclass, field
 from datetime import date
 
 from ..knowledge import Lifecycle, knowledge_hash
-from ..knowledge.related import related_snapshot
+from ..knowledge.related import incoming_links, related_snapshot
 from ..logging import LogCollector
 from ..model import FORM, form_errors, normalized
 from ..model.form import MAX_RELATED, Record
+from ..model.ids import short_id
+from ..model.json import JSONValue
 from ..model.profile import profile_properties
-from ..model.scope import PATH_FIELDS, with_stored_paths
+from ..model.scope import with_stored_paths
 from ..presentation import errors_text
-from ..presentation.window import card, field_label, value_text
+from ..presentation.window import RecordReview
 from ..request import CommandError
 from ..request.context import RequestContext, Window
 from ..request.parameters import EditRecordParams
 from ..storage import Store, write_record
 from ..storage.files import snapshot as store_snapshot
 from .checks import record_problems
-from .confirmation import confirm, writing
+from .confirmation import Publication, confirm, writing
+from .identities import RecordIds
 from .versions import create, now, retire
 
 ACTIONS = (
@@ -54,7 +56,12 @@ class Change:
         )
 
 
-def edit_record(ctx: RequestContext[EditRecordParams], log: LogCollector) -> str:
+def edit_record(
+    ctx: RequestContext[EditRecordParams],
+    log: LogCollector,
+    *,
+    publication: Publication | None = None,
+) -> str:
     """Confirm an exact change, then compare the locked targets before writing."""
     proposal = ctx.params.edit
     destination = ctx.params.store
@@ -75,17 +82,19 @@ def edit_record(ctx: RequestContext[EditRecordParams], log: LogCollector) -> str
     records, damaged = store_snapshot(store)
     if damaged:
         raise CommandError(errors_text(damaged))
-    change = _plan(ctx, {record["id"]: record for record in records})
+    every = {record["id"]: record for record in records}
+    change = _plan(ctx, every)
     log.bind(records_loaded=len(records), targets=len(change.targets))
     if change.unchanged:
         log.result("unchanged")
         return f"Unchanged: {change.targets[0]['id']}; supplied fields already match.\n"
     log.info("Proposed change validated")
-    answer = confirm(ctx, log, _window(change), store)
+    review = RecordReview(ctx.project.scope_keys, every)
+    answer = confirm(ctx, log, _window(change, review), store, publication)
     if answer.option == "cancel":
         log.result("skipped")
         return f"Not changed: Skip selected for {change.action}.\n"
-    with writing(ctx, log, answer, store) as records:
+    with writing(ctx, log, answer, store, publication) as records:
         current = {record["id"]: record for record in records}
         for target in change.targets:
             if current.get(target["id"]) != target:
@@ -99,7 +108,21 @@ def edit_record(ctx: RequestContext[EditRecordParams], log: LogCollector) -> str
                 f"Not applied: targets or related knowledge for {change.action} "
                 f"in {store.name} changed during confirmation."
             )
-        message = _apply(ctx, change, store, records)
+        incoming = []
+        if change.action in {"replace", "delete", "restore", "close"}:
+            incoming = incoming_links(
+                Lifecycle(records, date.today().isoformat()), change.targets
+            )
+        message = _apply(
+            ctx, change, store, records, publication.evidence if publication else None
+        )
+        if incoming:
+            message += (
+                "\nReview records citing this version or its predecessors: "
+                + ", ".join(short_id(identity) for identity in incoming)
+            )
+        if publication:
+            publication.outcome = "applied"
         log.bind(records_changed=len(change.targets))
         log.result("edited")
         return message + "\n"
@@ -110,6 +133,7 @@ def _apply(
     change: Change,
     store: Store,
     records: list[Record],
+    provenance: dict[str, object] | None,
 ) -> str:
     fields = change.fields
     if change.action == "replace":
@@ -123,6 +147,7 @@ def _apply(
             ctx.client,
             "elicitation",
             change.targets,
+            provenance=provenance,
         )
         return f"Replaced: {', '.join(ids)} → {new['id']}."
     if change.action == "rename_area":
@@ -138,7 +163,9 @@ def _apply(
         )
     target = change.targets[0]
     if change.action == "delete":
-        retire(store, ctx.author, target, "outdated", "elicitation")
+        retire(
+            store, ctx.author, target, "outdated", "elicitation", provenance=provenance
+        )
         return f"Deleted: {target['id']} is outdated and no longer delivered."
     if change.action == "restore":
         retire(store, ctx.author, target, "active", "elicitation")
@@ -198,7 +225,7 @@ def _write(
 
 
 def _plan(ctx: RequestContext[EditRecordParams], every: dict[str, Record]) -> Change:
-    proposal = ctx.params.edit
+    proposal = RecordIds(every).proposal(ctx.params.edit)
     action = proposal.get("action")
     if not isinstance(action, str) or action not in ACTIONS:
         raise CommandError(f"edit.action: expected one of {', '.join(ACTIONS)}.\n")
@@ -255,7 +282,7 @@ def _plan(ctx: RequestContext[EditRecordParams], every: dict[str, Record]) -> Ch
                 f"expected {', '.join(allowed)}.\n"
             )
     if action == "replace":
-        return _replacement(ctx, targets, every)
+        return _replacement(ctx, targets, every, proposal)
     allowed_fields = {"id", "action"}
     if action == "close":
         allowed_fields.add("answer_id")
@@ -301,8 +328,8 @@ def _replacement(
     ctx: RequestContext[EditRecordParams],
     targets: list[Record],
     every: dict[str, Record],
+    proposal: dict[str, JSONValue],
 ) -> Change:
-    proposal = ctx.params.edit
     base = targets[0]
     updates = with_stored_paths(
         {
@@ -346,53 +373,52 @@ def _replacement(
     return Change("replace", targets, replacement=replacement)
 
 
-def _window(change: Change) -> Window:
-    identities = ", ".join(record["id"] for record in change.targets)
+def _window(change: Change, review: RecordReview) -> Window:
+    target = change.targets[0]
+    kind = target["kind"].upper()
+    title = review.title(target["id"])
+    fields = change.fields
     if change.replacement is not None:
-        before = change.targets[0]
-        differences = []
-        fields = dict.fromkeys(
-            [
-                "kind",
-                *(field.name for field in FORM[before["kind"]]),
-                *(field.name for field in FORM[str(change.replacement["kind"])]),
-            ]
-        )
-        for name in fields:
-            old, new = _shown(name, before), _shown(name, change.replacement)
-            if old != new:
-                differences.append(f"{field_label(name)}: {old} → {new}")
-        details = "\n".join(differences)
-        if len(change.targets) > 1:
-            details += "\nMerged record:\n" + card(change.replacement)
-        start = change.replacement.get("effective_from")
+        replacement = change.replacement
+        if len(change.targets) == 1:
+            operation = f"EDIT {kind}"
+            details = review.changes(target, replacement)
+        else:
+            operation = f"MERGE INTO {str(replacement['kind']).upper()}"
+            title = str(replacement["title"])
+            details = (
+                "Replaces\n"
+                + review.targets(change.targets)
+                + "\n\n"
+                + review.contents(replacement)
+            )
+        start = replacement.get("effective_from")
         if isinstance(start, str) and start > date.today().isoformat():
             details += (
-                f"\nThe previous version remains current until {start}, "
+                f"\n\nThe previous version remains current until {start}, "
                 "unless its own validity ends earlier."
             )
+    elif change.action == "rename_area":
+        operation = "RENAME TAG"
+        title = f"{fields['area']} → {fields['new_area']}"
+        details = "Affected records\n" + review.targets(change.targets)
     else:
-        details = "\n\n".join(card(record) for record in change.targets)
-        if change.fields:
-            details += "\n" + value_text(change.fields)
+        operation = f"{change.action.upper()} {kind}"
+        details = review.contents(target)
         if change.action == "delete":
             details += (
-                "\nIt will no longer be delivered to agents; history is retained."
+                "\n\nAgents will stop receiving this record. History is retained."
             )
+        elif change.action == "close":
+            details += "\n\nAnswered by  " + review.title(fields["answer_id"])
+        elif change.action == "link":
+            details += "\n\nLink to  " + review.title(fields["other_id"])
+        elif change.action == "not_conflict":
+            operation = "DISMISS CONFLICT"
+            details += "\n\nDoes not conflict with  " + review.title(fields["other_id"])
     return Window(
-        f"{change.action}: {identities}",
-        ("approve", "cancel"),
-        question="Apply this change?",
+        text=operation,
+        options={"approve": "Apply changes", "cancel": "Skip"},
+        title=title,
         details=details,
     )
-
-
-def _shown(name: str, record: Record) -> str:
-    value = record.get(name)
-    if value is None or value == "" or value == []:
-        return "(none)"
-    if name in PATH_FIELDS:
-        return ", ".join(value)
-    if name == "properties":
-        return json.dumps(value, ensure_ascii=False, indent=2)
-    return value_text(value)

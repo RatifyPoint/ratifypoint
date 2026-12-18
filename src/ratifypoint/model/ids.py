@@ -1,8 +1,10 @@
 """Record ids: `<kind>-<slug>-<4>`, or `<kind>-<6>` when the title has no latin."""
 
+import hashlib
 import re
 import secrets
 import string
+from base64 import urlsafe_b64encode
 from collections.abc import Container
 
 ALPHABET = string.digits + string.ascii_lowercase
@@ -25,3 +27,10 @@ def new_id(kind: str, title: str, taken: Container[str]) -> str:
         record_id = f"{prefix}-{suffix}"
         if record_id not in taken:
             return record_id
+
+
+def short_id(identity: str) -> str:
+    """A stable store-qualified handle for one immutable version ID."""
+    store = identity.partition("~")[0]
+    digest = hashlib.sha256(identity.encode()).digest()[:9]
+    return store + "~r-" + urlsafe_b64encode(digest).decode("ascii")
