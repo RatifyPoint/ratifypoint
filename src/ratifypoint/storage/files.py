@@ -141,34 +141,41 @@ def _file_hash(path: Path) -> str | None:
     return hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None
 
 
+def read_record(store: Store, path: Path) -> tuple[Record | None, str | None]:
+    """Check the same record format and file identity for reads and indexing."""
+    data, problem = _read_json(path)
+    if problem:
+        return None, problem
+    assert data is not None
+    if "see_also" in data:
+        return None, (
+            f"{path} uses the old see_also field. "
+            "Migrate this project's record files to related "
+            "before using RatifyPoint 3."
+        )
+    violations = stored_errors(data)
+    if (
+        data.get("id") != path.stem
+        or data.get("kind") != path.parent.name
+        or not path.stem.startswith(store.name + "~")
+    ):
+        violations.append("Record id or kind does not match its file path.")
+    if violations:
+        return None, f"{path} is invalid: {' '.join(violations)}"
+    return data, None
+
+
 def read_records(store: Store) -> tuple[list[Record], list[str]]:
     """All readable records of a folder, and a line for each damaged file."""
     records: list[Record] = []
     problems = []
     for path in sorted(store.records.glob("*/*.json")):
-        data, problem = _read_json(path)
+        record, problem = read_record(store, path)
         if problem:
             problems.append(problem)
             continue
-        assert data is not None
-        if "see_also" in data:
-            problems.append(
-                f"{path} uses the old see_also field. "
-                "Migrate this project's record files to related "
-                "before using RatifyPoint 3."
-            )
-            continue
-        violations = stored_errors(data)
-        if (
-            data.get("id") != path.stem
-            or data.get("kind") != path.parent.name
-            or not path.stem.startswith(store.name + "~")
-        ):
-            violations.append("Record id or kind does not match its file path.")
-        if violations:
-            problems.append(f"{path} is invalid: {' '.join(violations)}")
-            continue
-        records.append(data)
+        assert record is not None
+        records.append(record)
     return records, problems
 
 

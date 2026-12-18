@@ -22,8 +22,8 @@ normally `~/.config/ratifypoint/settings.json`. Preserve the other keys.
 For example, the field can be `"exclude_paths": ["/home/alex/work"]`.
 Shared stores still apply. Name a destination explicitly when saving there.
 
-Archive indexing and search run locally. The index contains source text
-and vectors. Archive results can include the absolute path on the machine
+Indexing and search run locally. The indexes contain approved record text,
+archive text and vectors. Reading an archive document can reveal its absolute path on the machine
 running the server, file modification time and declared front matter such
 as an author or date. These details can reach the client and its model provider.
 Disconnecting a source leaves its original files in place and

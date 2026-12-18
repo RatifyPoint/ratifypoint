@@ -1,42 +1,58 @@
-"""Rank user-confirmed record files independently of archive passages."""
+"""Filter current versions and group hybrid hits by exact topic membership."""
 
 import math
 import re
 import unicodedata
-from collections import Counter
-from collections.abc import Iterator
+from collections import Counter, defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from ...knowledge import Lifecycle
-from ...model.form import FORM, Record
+from ...model.form import Record
+from ...model.ids import short_id
 from ...model.topics import topic_key, topics
+from .config import RECORD_LIMIT
+from .hybrid import Query
+from .lexical import folded
+from .record_index import Evidence, PassageMatch, record_scores, strings
+from .source import RecordSource
 
-LIMIT = 50
+EXTRACTION_CANDIDATE_LIMIT = 50
+
+
+@dataclass(frozen=True)
+class RecordHit:
+    """One eligible knowledge record with its best independent evidence."""
+
+    record: Record
+    score: float
+    topic: bool = False
+    evidence: Evidence | None = None
 
 
 @dataclass(frozen=True)
 class RecordMatches:
-    """Exact topic membership and ranked textual matches are disjoint."""
+    """Relevance order determines admission before display grouping by kind."""
 
-    topic: list[Record]
-    other: list[Record]
-    remaining: int
+    hits: list[RecordHit]
     filenames: set[str]
+    total: int
 
 
-def _ordered(
-    lifecycle: Lifecycle, words: set[str], kinds: list[str], states: list[str]
+def _eligible(
+    lifecycle: Lifecycle, kinds: list[str], states: list[str]
 ) -> list[Record]:
-    candidates = [
+    return [
         record
         for record in lifecycle.records
         if (not kinds or record["kind"] in kinds)
         and lifecycle.states[record["id"]] in (states or ["active"])
     ]
-    if words:
-        return _rank(candidates, words)
+
+
+def _newest(records: list[Record]) -> list[Record]:
     return sorted(
-        candidates,
+        records,
         key=lambda record: (record["created_at"], record["id"]),
         reverse=True,
     )
@@ -49,28 +65,89 @@ def ranked_records(
     words = set(_words(query))
     if query.strip() and not words:
         return [], 0, set()
-    found = _ordered(lifecycle, words, kinds, states)
-    shown = found[:LIMIT]
+    candidates = _eligible(lifecycle, kinds, states)
+    found = _rank(candidates, words) if words else _newest(candidates)
+    shown = found[:EXTRACTION_CANDIDATE_LIMIT]
     return shown, len(found) - len(shown), _exact_filename_matches(query.strip(), shown)
 
 
 def topic_matches(
-    lifecycle: Lifecycle, query: str, kinds: list[str], states: list[str]
+    lifecycle: Lifecycle,
+    query: Query,
+    kinds: list[str],
+    states: list[str],
+    sources: Iterable[RecordSource],
+    warnings: list[str],
 ) -> RecordMatches:
-    """Apply a separate budget to ordinary matches only after topic selection."""
-    key = topic_key(query)
-    words = set(_words(query))
-    found = _ordered(lifecycle, words, kinds, states)
-    tagged = []
-    other = []
-    for record in found:
+    """Apply the shared record budget across stores, kinds and topic groups."""
+    candidates = _eligible(lifecycle, kinds, states)
+    if not query.text:
+        recent = _newest(candidates)[:RECORD_LIMIT]
+        return RecordMatches(
+            [RecordHit(record, 0.0) for record in recent], set(), len(candidates)
+        )
+
+    by_store: dict[str, dict[str, Record]] = defaultdict(dict)
+    for record in candidates:
+        identity = record["id"]
+        by_store[identity.partition("~")[0]][identity] = record
+
+    passages: dict[str, PassageMatch] = {}
+    for source in sources:
+        if store_records := by_store.get(source.store):
+            passages.update(record_scores(source, store_records, query, warnings))
+
+    scores = {identity: match.score for identity, match in passages.items()}
+    literal = query.text.strip('"')
+    key = topic_key(literal)
+    tagged: set[str] = set()
+    exact: set[str] = set()
+    for record in candidates:
+        identity = record["id"]
         if key and key in topics(record):
-            tagged.append(record)
-        elif not key or words:
-            other.append(record)
-    shown = other[:LIMIT]
-    exact = _exact_filename_matches(query.strip(), [*tagged, *shown])
-    return RecordMatches(tagged, shown, len(other) - len(shown), exact)
+            tagged.add(identity)
+        if literal in (identity, short_id(identity)):
+            scores[identity] = 4.0
+        elif folded(record["title"]) == query.exact:
+            scores[identity] = 3.0
+        elif identity in scores and query.matches_exactly(*strings(record)):
+            scores[identity] += 1.0
+        elif identity in tagged:
+            scores.setdefault(identity, 1.0)
+        else:
+            continue
+        exact.add(identity)
+
+    # Links support a match, never introduce an unverified or hidden record.
+    linked = {
+        other
+        for identity in exact
+        for other in lifecycle.by_id[identity].get("related") or []
+    }
+    for identity in scores:
+        record = lifecycle.by_id[identity]
+        if identity in linked or exact.intersection(record.get("related") or []):
+            scores[identity] += 0.10
+    ranked = sorted(
+        scores,
+        key=lambda identity: (
+            identity in tagged,
+            scores[identity],
+            lifecycle.by_id[identity]["created_at"],
+            identity,
+        ),
+        reverse=True,
+    )
+    selected: list[RecordHit] = []
+    for identity in ranked[:RECORD_LIMIT]:
+        record = lifecycle.by_id[identity]
+        passage = passages.get(identity)
+        evidence = passage.evidence(record, query) if passage else None
+        selected.append(
+            RecordHit(record, scores[identity], identity in tagged, evidence)
+        )
+    filenames = _exact_filename_matches(literal, [hit.record for hit in selected])
+    return RecordMatches(selected, filenames, len(ranked))
 
 
 def _exact_filename_matches(query: str, shown: list[Record]) -> set[str]:
@@ -85,7 +162,7 @@ def _exact_filename_matches(query: str, shown: list[Record]) -> set[str]:
     matches = {
         record["id"]
         for record in shown
-        if any(basename.search(text) for text in _strings(record))
+        if any(basename.search(text) for text in strings(record))
     }
     return matches if len(matches) < len(shown) else set()
 
@@ -99,7 +176,7 @@ def _rank(records: list[Record], words: set[str]) -> list[Record]:
     long records do not win merely by repeating a term."""
     if not records:
         return []
-    documents = [Counter(_words(" ".join(_strings(record)))) for record in records]
+    documents = [Counter(_words(" ".join(strings(record)))) for record in records]
     lengths = [sum(document.values()) for document in documents]
     average = sum(lengths) / len(records)
     if not average:
@@ -126,21 +203,3 @@ def _rank(records: list[Record], words: set[str]) -> list[Record]:
         reverse=True,
     )
     return [record for _, record in scored]
-
-
-def _strings(record: Record) -> Iterator[str]:
-    """The text of the form fields: profile name and properties, areas and
-    scopes included; service fields are not text a user searches."""
-    for field in FORM[record["kind"]]:
-        yield from _texts(record.get(field.name))
-
-
-def _texts(value: object) -> Iterator[str]:
-    if isinstance(value, str):
-        yield value
-    if isinstance(value, list):
-        for item in value:
-            yield from _texts(item)
-    if isinstance(value, dict):
-        for item in value.values():
-            yield from _texts(item)

@@ -630,7 +630,18 @@ async def lifecycle(executable: Path, project: Path) -> None:
         "generated-server",
     ):
         assert private not in log_text
-    requests = [json.loads(line) for line in log_text.splitlines()]
+    request_lines: list[str] = []
+    for line in log_text.splitlines():
+        # The native runtime shares stderr with MCP on virtual Linux hosts.
+        if (
+            not line.startswith("{")
+            and "[W:onnxruntime:Default, device_discovery.cc:" in line
+            and "GetPciBusId] Skipping pci_bus_id" in line
+        ):
+            print("ONNX Runtime reported a PCI discovery warning on stderr.")
+            continue
+        request_lines.append(line)
+    requests = [json.loads(line) for line in request_lines]
     request_ids = {entry["request_id"] for entry in requests}
     assert len(request_ids) == len(requests)
     assert all(entry["source"] == "mcp" for entry in requests)
@@ -870,12 +881,14 @@ async def scoped_lifecycle(executable: Path, project: Path) -> None:
                 assert re.findall(r"^\[([^\]]+)\]", section, re.M)[0] == handle(
                     expected
                 )
-            await call(client, "search_records", {"query": "?!"}, "No records match")
+            await call(
+                client, "search_records", {"query": "?!"}, "No relevant matches found."
+            )
             await call(
                 client,
                 "search_records",
                 {"query": "qxzvnonexistent"},
-                "No records match",
+                "No relevant matches found.",
             )
             await call(
                 client,
@@ -968,8 +981,16 @@ async def scoped_lifecycle(executable: Path, project: Path) -> None:
                     client, "search_records", {"query": "geography"}, "TOPIC: geography"
                 )
             )
-            assert {handle(identity) for identity in bulk_ids} <= delivered_ids(topic)
-            assert "preserves generated field" not in topic
+            assert len(delivered_ids(topic)) == 25
+            tagged = {handle(identity) for identity in bulk_ids}
+            tagged.update(
+                handle(saved[name])
+                for name, fields in proposals.items()
+                if fields.get("areas") == ["geography"]
+            )
+            assert delivered_ids(topic) <= tagged
+            assert "OTHER MATCHES" not in topic
+            assert "preserves generated field" in topic
             await call(
                 client,
                 "get_record",
@@ -977,9 +998,10 @@ async def scoped_lifecycle(executable: Path, project: Path) -> None:
                 "preserves generated field",
             )
             reply = await call(
-                client, "search_records", {"query": "Bulk"}, "more match"
+                client, "search_records", {"query": "Bulk"}, "Generated check"
             )
-            assert len(re.findall(r"^\[", result_text(reply), re.MULTILINE)) == 50
+            assert len(re.findall(r"^\[", result_text(reply), re.MULTILINE)) == 25
+            assert "Narrow the query" not in result_text(reply)
             core = result_text(await call(client, "get_context", {}, "INDEX"))
             assert (
                 handle(saved["project"]) not in core

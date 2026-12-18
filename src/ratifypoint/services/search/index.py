@@ -5,7 +5,7 @@ import json
 import os
 import sqlite3
 import stat
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,7 +14,7 @@ from threading import Event
 from .connectors import extract, supported
 from .documents import Document, passages
 from .lexical import projection
-from .source import Source, digest
+from .source import RecordSource, Source, digest
 
 SCHEMA = """
 PRAGMA journal_mode=WAL;
@@ -45,7 +45,7 @@ INSERT OR IGNORE INTO status VALUES(1,1,'');
 
 
 @contextmanager
-def snapshot(source: Source) -> Iterator[sqlite3.Connection]:
+def snapshot(source: Source | RecordSource) -> Iterator[sqlite3.Connection]:
     try:
         with closing(
             sqlite3.connect(source.index.as_uri() + "?mode=ro", uri=True)
@@ -55,6 +55,16 @@ def snapshot(source: Source) -> Iterator[sqlite3.Connection]:
             yield db
     except sqlite3.Error as exc:
         raise OSError(f"Cannot read index for {source.alias}: {exc}") from exc
+
+
+def searchable(db: sqlite3.Connection, label: str, warnings: list[str]) -> bool:
+    """Read committed postings during a build and surface actual writer failures."""
+    if not db.execute("SELECT 1 FROM sqlite_schema WHERE name='status'").fetchone():
+        return False
+    state = db.execute("SELECT error FROM status").fetchone()
+    if state and state["error"]:
+        warnings.append(f"{label}: {state['error']}")
+    return True
 
 
 @dataclass(frozen=True)
@@ -102,7 +112,9 @@ def encoder_input(section: str, body: str) -> str:
     return f"{section[:180]}\n{body}" if section and section not in body else body
 
 
-def replace(db: sqlite3.Connection, file: File, revision: str, doc: Document) -> None:
+def replace(
+    db: sqlite3.Connection, file: File, revision: str, doc: Document, *, title: str
+) -> None:
     """Readers see either the previous document or all new searchable spans."""
     with db:
         db.execute("DELETE FROM spans WHERE path=?", (file.name,))
@@ -128,7 +140,7 @@ def replace(db: sqlite3.Connection, file: File, revision: str, doc: Document) ->
                 ),
             ),
         )
-        title = projection(file.name)
+        title = projection(title)
         properties = projection(doc.metadata + " " + " ".join(doc.links))
         for part in passages(doc):
             text = encoder_input(part.section, part.text)
@@ -209,14 +221,18 @@ def reconcile(db: sqlite3.Connection, source: Source, stop: Event) -> None:
                     (file.stamp, file.modified, file.name),
                 )
             continue
-        replace(db, file, revision, document)
+        replace(db, file, revision, document, title=file.name)
     if not source.root.is_dir() or source.root.is_symlink():
         raise OSError(f"Unavailable archive source: {source.alias}")
+    finish_scan(db, existing.keys())
+
+
+def finish_scan(db: sqlite3.Connection, deleted: Collection[str]) -> None:
+    """Remove orphaned vectors only after copies and renames have claimed them."""
     with db:
-        if existing:
-            db.executemany("DELETE FROM spans WHERE path=?", ((p,) for p in existing))
-            db.executemany("DELETE FROM files WHERE path=?", ((p,) for p in existing))
-        # Delay collection until copies and renames in this scan have claimed vectors.
+        if deleted:
+            db.executemany("DELETE FROM spans WHERE path=?", ((p,) for p in deleted))
+            db.executemany("DELETE FROM files WHERE path=?", ((p,) for p in deleted))
         db.execute(
             "DELETE FROM vectors WHERE input_hash IN (SELECT input_hash FROM removed) "
             "AND NOT EXISTS (SELECT 1 FROM spans "

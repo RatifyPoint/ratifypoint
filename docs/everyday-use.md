@@ -82,9 +82,11 @@ ratifypoint archive connect "$HOME/Notes/Team Vault" --store orders --name team
 > headers. Quote it with its location. Did we confirm the change or
 > only discuss it?
 
-Search runs locally with the bundled multilingual model. The MCP server
-indexes files while running and catches up on restart. If coverage is
-incomplete, check again after indexing before drawing conclusions.
+Search runs locally with the bundled multilingual model. Start with a name
+or identifier. Put a phrase in double quotes to require its exact wording.
+The MCP server indexes files while running and catches up on restart.
+New records can match by text immediately. A recent archive import may
+still be indexing, so an empty search alone cannot rule out a decision.
 An archive passage is evidence. Changing a rule requires your confirmation.
 
 To read further, ask for the whole document or the section around the passage.

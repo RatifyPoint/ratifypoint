@@ -53,6 +53,22 @@ Restart Codex after changing the policy. When reporting a problem, include the o
 
 ## Existing projects
 
+### From 2026.12.4
+
+This update keeps record format 4. Existing records, archive files and
+project bindings need no migration. The first session builds a local index
+of confirmed records in the user data directory. Treat the index as private.
+Text search works while semantic indexing continues in the background.
+
+Clients that parse search output should accept grouped summaries, a shared
+5,000-character limit and the new empty result message
+`No relevant matches found.` Use the returned `archive_offset` to continue
+through archive matches. The number of excerpts per page can vary.
+
+Close connected clients before upgrading. To roll back, reinstall
+`ratifypoint==2026.12.4` with the original package manager and reconnect
+the clients. Keep your existing stores and archives.
+
 ### From 2026.12.3
 
 This release keeps record format 4. Existing stores and archive files need no

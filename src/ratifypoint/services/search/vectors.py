@@ -40,13 +40,13 @@ class Encoder:
 
     def encode(self, texts: Sequence[str], *, query: bool = False) -> Vector:
         prefix = self.query_prefix if query else self.passage_prefix
-        encoded = [self.tokenizer.encode(prefix + t) for t in texts]
-        shape = (len(encoded), max(len(e.ids) for e in encoded))
+        encoded = [self.tokenizer.encode(prefix + t).ids for t in texts]
+        shape = (len(encoded), max(map(len, encoded)))
         ids = np.zeros(shape, dtype=np.int64)
         mask = np.zeros_like(ids)
-        for i, e in enumerate(encoded):
-            ids[i, : len(e.ids)] = e.ids
-            mask[i, : len(e.ids)] = 1
+        for i, tokens in enumerate(encoded):
+            ids[i, : len(tokens)] = tokens
+            mask[i, : len(tokens)] = 1
         inputs = {"input_ids": ids, "attention_mask": mask}
         if "token_type_ids" in self.inputs:
             inputs["token_type_ids"] = np.zeros_like(ids)

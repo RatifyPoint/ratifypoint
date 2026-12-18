@@ -2,10 +2,14 @@
 
 import hashlib
 import os
+from collections.abc import Callable
 from dataclasses import dataclass
 from functools import cache
 from importlib.resources import files
 from pathlib import Path
+from typing import ClassVar
+
+from ...model.form import Record
 
 # Bump for changes to extraction, token projections or the serialized index.
 INDEX_VERSION = "4"
@@ -53,3 +57,26 @@ class Source:
         ):
             raise OSError(f"Unavailable archive file {self.alias}/{relative}")
         return path
+
+
+@dataclass(frozen=True)
+class RecordSource:
+    """A store's validated records have their own cache, never an archive binding."""
+
+    store: str
+    root: Path
+    index: Path
+    read: Callable[[Path], Record | None]
+    alias: ClassVar[str] = "records"
+
+    @classmethod
+    def bind(
+        cls, store: str, root: Path, cache: Path, read: Callable[[Path], Record | None]
+    ) -> "RecordSource":
+        directory = cache / digest(os.path.normcase(str(root)))
+        return cls(
+            store,
+            root,
+            directory / f"records-{INDEX_VERSION}-{encoder_version()}.sqlite3",
+            read,
+        )

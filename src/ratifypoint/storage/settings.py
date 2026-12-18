@@ -58,6 +58,10 @@ class UserSettings:
         )
 
     @property
+    def indexes(self) -> Path:
+        return self.data / ".indexes"
+
+    @property
     def personal(self) -> Path:
         return self.data / DEFAULT
 

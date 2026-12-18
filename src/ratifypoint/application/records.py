@@ -8,7 +8,7 @@ from ..logging import LogCollector
 from ..model.form import Record
 from ..model.json import at_pointer
 from ..presentation import errors_text, form_text, record_text, search_text
-from ..presentation.archive import archive_text, reading_text
+from ..presentation.archive import reading_text
 from ..request import CommandError
 from ..request.context import RequestContext
 from ..request.parameters import (
@@ -20,7 +20,7 @@ from ..services import search
 from ..storage.files import RecoveryError, snapshot
 from ..storage.project import DEFAULT
 from ..storage.workspace import Workspace
-from .archive import visible_sources
+from .archive import record_source, visible_sources
 from .identities import RecordIds
 
 
@@ -118,21 +118,30 @@ def search_records(ctx: RequestContext[SearchRecordsParams], log: LogCollector) 
     log.parameters(
         has_query=bool(params.query), kinds=len(params.kinds), states=len(params.states)
     )
-    parts: list[str] = []
-    problems = list(ctx.workspace.problems)
-    if not params.kinds or any(k != "archive" for k in params.kinds):
-        records, problems = read_workspace(ctx.workspace, log)
-        lifecycle = Lifecycle(records, date.today().isoformat())
+    records, problems = (
+        read_workspace(ctx.workspace, log)
+        if params.includes_records
+        else ([], list(ctx.workspace.problems))
+    )
+    lifecycle = Lifecycle(records, date.today().isoformat())
+    query = search.Query(params.query.strip())
+    matches = search.RecordMatches([], set(), 0)
+    found = search.Results([], [])
+    if params.includes_records:
         matches = search.topic_matches(
-            lifecycle, params.query, list(params.kinds), list(params.states)
+            lifecycle,
+            query,
+            list(params.kinds),
+            list(params.states),
+            (record_source(ctx.user, store) for store in ctx.workspace.stores.values()),
+            problems,
         )
-        parts.append(search_text(lifecycle, matches, params.query))
     if params.includes_archive:
         sources = visible_sources(ctx.user, ctx.workspace)
-        found = search.search(sources, params.query, params.archive_offset)
-        if found.hits or found.warnings or "archive" in params.kinds:
-            parts.append(archive_text(found))
-    return "\n".join(parts) + _told(problems)
+        found = search.search(sources, query, params.archive_offset)
+    return search_text(
+        lifecycle, matches, found, query.text, ctx.project.local_key, problems
+    )
 
 
 def get_record_form(ctx: RequestContext[GetRecordFormParams], log: LogCollector) -> str:

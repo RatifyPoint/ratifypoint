@@ -1,0 +1,9 @@
+"""Independent retrieval limits and a shared response budget."""
+
+RECORD_LIMIT = 25
+ARCHIVE_LIMIT = 10
+RECORD_MIN_SIMILARITY = 0.85
+ARCHIVE_MIN_SIMILARITY = 0.85
+MIN_RELEVANCE = 0.50
+EXCERPT_CHARS = 600
+RESPONSE_CHARS = 5_000

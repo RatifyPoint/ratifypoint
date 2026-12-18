@@ -102,10 +102,8 @@ SCHEMAS: dict[str, dict[str, Any]] = {
             "query": {
                 "type": "string",
                 "description": (
-                    "Topic words, a question, entity name or alias. Matches any "
-                    "whole normalized query word, ignoring case; punctuation "
-                    "separates words. Omit or leave empty to list newest records "
-                    "within the selected filters."
+                    "Topic, question, entity or alias. Omit or leave empty "
+                    "to list the newest entries within the selected filters."
                 ),
             },
             "kinds": {
@@ -118,7 +116,7 @@ SCHEMAS: dict[str, dict[str, Any]] = {
             "archive_offset": {
                 "type": "integer",
                 "minimum": 0,
-                "description": "Offset from the previous archive page.",
+                "description": "Number of ranked archive excerpts to skip.",
             },
             "states": {
                 "type": "array",
