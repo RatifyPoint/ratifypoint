@@ -54,6 +54,8 @@ git diff --check
 
 ### Exercise the installed application
 
+CI runs the functional lifecycle against installed wheels on Python 3.11 through 3.14. To investigate recovery or concurrency changes locally, run the additional reliability workflow below.
+
 The reliability workflow first runs the full functional lifecycle in real Git projects. It exercises personal, embedded and standalone stores, MCP confirmation, edits and history, both start hooks, server restart and readback. It then exercises branch changes, concurrent writers, damaged records and interrupted writes. Give it a new workspace path. It keeps the generated projects and a results file there.
 
 ```sh
