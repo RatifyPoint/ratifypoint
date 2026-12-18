@@ -20,7 +20,7 @@ every change.
 | `scopes` | 1–32: `.` (the current project), `./` (the whole store), a folder (`app/`, everything inside it), a file (`app/pay.py`) or a `.gitignore`-style pattern (`**/docs/`, `**/*_test.py`) |
 | `exclusions` | 0–32 paths or patterns where the record does not apply |
 | `areas` | 0–5 topic tags; they help search and never change where a record applies |
-| `additions` | details for `get_record`, up to 20,000 characters |
+| `additions` | supporting context and examples, up to 20,000 characters. Search can show a matching excerpt |
 | `effective_from`, `effective_until` | dates; after `effective_until` a record is not delivered; before `effective_from` it is delivered with `Effective from …` |
 | `question_id` | the open question this record answers; the question counts as closed while the answer is in effect |
 | `related` | 0–10 ids of related records |
@@ -48,6 +48,16 @@ Ask when progress depends on its answer. A choice can be a `decision` even
 when it affects architecture. Reserve `adr` for a documented rationale with
 the required supporting fields. Separate independently useful knowledge.
 If a decision simply states an obligation, a single rule suffices.
+
+Classify each point independently. One meeting can report higher load
+(`fact`), approve a database change (`decision`) and require new modules
+to use that database (`rule`). The fact's `source-stated` label describes
+how it is known. A requested review can also propose explicit agreements
+for confirmation. A suggestion alone does not establish approval.
+
+When a change takes effect, update the `statement` and any applicable
+`when` or effective dates. Keep exceptions that still apply. Leave pending
+activation conditional until the team confirms it.
 
 Reuse relevant topic labels in `areas`. Choose the narrowest scope that
 covers future work. A label helps find records regardless of which files
@@ -231,9 +241,12 @@ the current project still requires the existing explicit store selection.
 While an MCP server is running, one local writer per folder reconciles
 files at startup, observes changes and retries discovery after an owner
 exits. Other servers can read committed changes. No separate service needs
-to be installed. Searches can return text matches before vector indexing
-finishes. Check the incomplete coverage notice before concluding that a
-source is absent. Files changed while offline are indexed on restart.
+to be installed. Both confirmed records and archives have local indexes.
+Search uses committed text and the vectors already available. New and edited
+records are searchable by text immediately. After an import, archive results
+may be partial. The response reports inaccessible sources and indexing errors.
+A lack of results alone cannot establish that a fact is false. Changes made
+while offline are indexed on restart.
 Background indexing and search never call a remote model. The MCP client
 receives the requested excerpts and can send them to its own model provider.
 
@@ -253,7 +266,7 @@ local representation of the edition you want searched. RatifyPoint does not
 fetch links, execute code or calculate spreadsheet formulas.
 
 The rebuildable SQLite files under `$XDG_DATA_HOME/ratifypoint/.indexes/`
-contain private source text and vectors. Keep them out of Git and shared
+contain private record text, archive text and vectors. Keep them out of Git and shared
 folders. Removing a binding or a file does not securely erase cached bytes.
 To discard the complete local index, close all RatifyPoint MCP servers, remove
 only that directory and restart. Confirmed records and source files have their
@@ -392,7 +405,7 @@ use query, kinds, archive_offset, states, store, cwd.`
 | `extract_archive` | `request`, `store` | start or continue an explicit extraction, review changes and request direct approval for one proposal |
 | `get_context` | `paths` (0–10) | retrieve missing or outdated context. Omit paths for project-wide records and a count of scoped records. Before editing or creating files, pass only paths that need context. |
 | `get_record` | `ids` (1–20), `details`, `history`, `fields` | read missing or outdated details of a listed or found record, or read its current version before editing. Full records include profile parameters and restrictions. `details` adds metadata, `history` adds version summaries, `fields` selects exact JSON values. |
-| `search_records` | `query`, `kinds`, `states`, `archive_offset` | find project knowledge not yet located, including entity profiles for read-only work; all exact topic matches and up to 50 other titles grouped by kind; read relevant results with `get_record` and narrow the query when more match |
+| `search_records` | `query`, `kinds`, `states`, `archive_offset` | find project knowledge and resource profiles. Returns up to 25 knowledge summaries and 10 archive excerpts within 5,000 characters. Read missing details together with `get_record` |
 | `get_record_form` | `kinds` | before preparing new records or changing fields when the form is not already available; required and optional fields, values, limits, examples and record language; use for a `save_record` or `edit_record` proposal |
 | `save_record` | `record` (one object) | new lasting knowledge the user stated or asked to keep; direct MCP confirmation before saving; returns saved id and contents, a duplicate notice, a skip result or requested corrections |
 | `edit_record` | `edit` (one object) | correct, extend, retire or recheck existing knowledge after reading it; proactively propose an update after a user correction or completed, user-approved change makes it outdated; clarify uncertainty or code/rule mismatches first; one directly confirmed operation; identical replacement fields return `Unchanged`; use the new id after replacement |
@@ -412,9 +425,9 @@ fields; these are documented below.
 | `get_record.details` | optional boolean | author, timestamps, confirmation, client and lifecycle metadata; defaults to false; cannot be true with `fields` |
 | `get_record.history` | optional boolean | summaries of earlier and later versions; defaults to false; cannot be true with `fields`; read a version by id for its full contents |
 | `get_record.fields` | optional string array | non-empty list of RFC 6901 JSON Pointers, e.g. `/properties/memory/bytes`; array indexes start at 0; escape `~` as `~0` and `/` as `~1` in keys; missing paths are errors; do not combine with `details/history`; omit for full records |
-| `search_records.query` | optional string | topic words, a question, entity name or alias; records match whole normalized words. Archives also support semantic search and quoted text. Omit or leave empty for newest first within the selected filters |
+| `search_records.query` | optional string | topic, question, entity or alias. Matches words and meaning. Double quotes require literal phrases. Omit or leave empty for newest first within the selected filters |
 | `search_records.kinds` | optional kind array | include `archive` for sources, omit or pass `[]` for all record kinds and sources |
-| `search_records.archive_offset` | optional non-negative integer | continue at the returned archive offset with the same query and filters |
+| `search_records.archive_offset` | optional non-negative integer | skip this many ranked archive excerpts. Use the offset returned on the preceding page |
 | `search_records.states` | optional state array | record lifecycle states to include; omit or pass `[]` for `active`; future or expired active knowledge can appear with warnings; use `replaced`, `outdated` or `closed` when needed |
 | `get_record_form.kinds` | required kind array | non-empty list of kinds whose forms are needed |
 | `save_record.record` | required object | one new record with `kind` and form fields; no list, id, author, timestamps or confirmation; scope it to where it applies and exclude secrets |
@@ -424,35 +437,59 @@ Allowed record kinds are `rule`, `recommendation`, `decision`, `adr`, `fact`, `r
 `procedure`, `question` and `profile`. Search states are `active`, `replaced`,
 `outdated` and `closed`.
 
-**Record search.** Search covers record text, topics, scope paths and string
-property values. JSON keys and non-string values are excluded. Ordinary
-queries match any whole normalized word. With an exact topic name, every
-matching tagged record within the filters appears first, even above 50.
-Case and whitespace are normalized. Punctuation in labels is significant.
-Up to 50 other lexical matches follow. Each group uses delivery kind order
-and relevance within each kind. An empty query selects recent entries.
+**Searching both sources.** Start with a distinctive name or identifier
+and only the necessary qualifiers. Ordinary search
+combines normalized words with multilingual similarity. An exact text match
+keeps its place even when its vector similarity is low. Double quotes require
+each enclosed phrase to occur literally, ignoring case and normalizing Unicode.
+Any quoted phrase disables semantic suggestions for the whole query. For
+example, `query='"L2"'` requires that spelling and `query='release "cutoff time"'`
+requires `cutoff time` and uses `release` to help rank the results.
 
-Results contain short IDs, titles, scopes, exclusions and warnings.
-Use `get_record(ids=[...])` for the conditions and full text of relevant
-entries. Context and search accept the same project selection. Path
-delivery has no search limit. The short record ID `store~r-…` refers to
+Read the full response. Its 5,000-character limit includes headings, warnings
+and navigation. Results share the budget, so a page can contain fewer than
+the maximum counts. Use one grouped read for missing details. The response
+`No relevant matches found.` applies to the selected filters.
+
+**Record search.** Text search covers form values, including scope paths,
+tags and nested string properties. JSON keys and non-string values are
+excluded. Semantic search uses titles, statements, tags, procedure steps
+and profile names. Exact topic membership comes first and counts toward
+the total of 25 records across stores. Case and whitespace are normalized
+for labels. Punctuation matters. Relevance determines which records fit.
+Each group preserves that order within its knowledge kinds. Empty queries
+select recent entries.
+
+Summaries include short IDs, statements, conditions, scope and warnings.
+When the match comes from a field outside the summary, a `Match` line can
+show its JSON Pointer and an excerpt. For example, use
+`get_record(ids=["<record-id>"], fields=["/additions"])` to read the rest
+of a matching note. Read the complete procedure before acting on a step.
+A record too large to show safely gets a reference for mandatory reading.
+Use `get_record(ids=[...])` for missing details such as procedure steps
+and profile properties. Context and search accept the same project selection.
+Path delivery has no search limit. The short record ID `store~r-…` refers to
 a single version. Full IDs remain valid in reads, links and edits. Short
 references are resolved against the selected store before confirmation.
 Persistent records and historical references retain their full IDs.
 
-**Archive search.** A separate group contains up to ten excerpts with
-coordinates, source path, file modification time in UTC and available document
-metadata. The time refers to the file. It cannot establish when a decision was
-made or who approved it. Paths belong to the machine running RatifyPoint.
+**Archive search.** A separate group contains up to 10 excerpts of at most
+600 characters each, with coordinates, a store-relative source path, file
+modification time in UTC and available document metadata. The time refers to
+the file. It cannot establish when a decision was made or who approved it.
+A `partial document` label gives the total character count of the extracted
+document. Read the document by ID for complete requirements before acting on
+an excerpt. A full read includes the local file path.
 Use `search_records(query='release "cutoff time"', kinds=["archive"])`
-for literal archive text. Unquoted searches allow multilingual suggestions.
-An empty query browses recently modified files. Repeat with the returned
-`archive_offset` for more matches. Live edits can change the order.
+to search only the archive. An empty query browses recently modified files.
+When more ranked excerpts are available, repeat the same query and filters
+with the returned `archive_offset`. For example, a first page that fits six
+excerpts normally returns `archive_offset=6`. Live edits can change the order.
 
 Pass a returned `document` ID directly to `get_record` to read the extracted
-document. Use the ID beside an excerpt for its range, or open the source
-path when accessible. Long reads provide a `continue` ID after 32,000
-characters. When available, use `outline` for section IDs and `section` for
+document. Use the ID beside an excerpt for its range. Long reads provide
+a `continue` ID after 32,000 characters. When available, use `outline` for
+section IDs and `section` for
 the containing section. Group relevant IDs in one call. Only confirmed
 records support `fields` and `history`. Each selected archive file is checked
 against its indexed SHA-256 before reading. Changed files require a new
@@ -705,8 +742,10 @@ intend to use, including after moving that installation.
 Output is off by default. Set `RATIFYPOINT_LOG_OUTPUT=stderr` for local JSON
 Lines. `RATIFYPOINT_LOG_LEVEL` accepts DEBUG, INFO (default), WARNING or ERROR.
 Each qualifying request produces one diagnostic line with safe input summaries,
-timing and outcome. Stdout retains the command or protocol response. The host
-may capture stderr. Review diagnostics before sharing them.
+timing and outcome. Stdout retains the command or protocol response. Native
+libraries can also write to stderr. For example, ONNX Runtime can emit a
+plain-text PCI discovery warning on virtual machines. Keep such messages
+separate from the JSON request events. The host may capture stderr. Review diagnostics before sharing them.
 
 ## 7. Functional verification
 

@@ -1,5 +1,14 @@
 # Public releases
 
+## 2026.12.5 · 2026-12-18
+
+- Search approved knowledge and archive documents together by keywords and meaning. Use double quotes for literal phrases.
+- Search returns up to 25 knowledge summaries and 10 archive excerpts in 5,000 characters. Results keep the applicable scope and warnings. Use the returned archive offset to continue.
+- Search highlights matching fields, including procedure steps and supporting notes. Partial archive previews include the document length. Pass the document ID to `get_record` for the full text.
+- New and updated records are searchable by text immediately. Vector indexing continues in the background and reuses unchanged passages.
+- Agent guidance now distinguishes observations, decisions and rules from a single source and keeps revised conditions in the main statement.
+- Existing stores keep record format 4. See the [upgrade and rollback notes](docs/installation.md#from-2026124).
+
 ## 2026.12.4 · 2026-12-18
 
 - Review each proposal with its project, destination store and applicable paths. Compare edited lines directly and request a correction before saving a new record.

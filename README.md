@@ -117,10 +117,15 @@ ratifypoint archive connect "$HOME/Notes/Team" --store default --name team
 
 The personal `default` store applies across projects unless excluded. For project-specific notes, use the project store shown by `ratifypoint store list`. Each teammate connects their own local copy.
 
+Search covers approved knowledge and archive documents. Results show
+confirmed terms separately from source quotations. Try a distinctive name
+or put an exact phrase in double quotes. Ask for the full document when a
+quotation shows only part of the requirements.
+
 The MCP server indexes files locally while it runs and catches up on restart.
-Installation includes the multilingual model for offline search. Use double
-quotes for an exact phrase. Reading a quotation checks that the file still
-matches the indexed revision. [Formats and indexing progress](https://github.com/RatifyPoint/ratifypoint/blob/main/docs/REFERENCE.md#archive)
+Installation includes the multilingual model for offline search. Reading a
+quotation checks that the file still matches the indexed revision.
+[Formats and indexing](https://github.com/RatifyPoint/ratifypoint/blob/main/docs/REFERENCE.md#archive)
 
 ### Extract knowledge from the archive (experimental)
 

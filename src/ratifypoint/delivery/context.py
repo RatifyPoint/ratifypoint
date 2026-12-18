@@ -358,9 +358,14 @@ def _ordered(items: list[Item]) -> list[Item]:
 
 def record_line(record: Record, marks: list[str]) -> str:
     """`[id]`, the essence and what the agent needs to act."""
+    return " ".join([f"[{short_id(record['id'])}]", record_summary(record), *marks])
+
+
+def record_summary(record: Record) -> str:
+    """Keep the actionable text with its prohibitions and conditions."""
     kind = record["kind"]
     identity = short_id(record["id"])
-    parts = [f"[{identity}]"]
+    parts: list[str] = []
     if kind == "procedure":
         parts.append(_sentence(record["title"]))
         if record.get("trigger"):
@@ -382,7 +387,7 @@ def record_line(record: Record, marks: list[str]) -> str:
         parts.append(f"Mitigation: {_sentence(record['mitigation'])}")
     if kind == "question" and record.get("until_answered"):
         parts.append(f"Until answered: {_sentence(record['until_answered'])}")
-    return " ".join(parts + marks)
+    return " ".join(parts)
 
 
 def _counts(items: list[Item]) -> str:

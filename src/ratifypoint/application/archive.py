@@ -6,11 +6,13 @@ from pathlib import Path
 from threading import Lock
 
 from ..logging import LogCollector
+from ..model.form import Record
 from ..model.json import JSONValue
 from ..request import CommandError
 from ..request.context import RequestContext
 from ..request.parameters import ArchiveParams, SearchRecordsParams
-from ..services.search import Monitor, Source
+from ..services.search import Monitor, RecordSource, Source
+from ..storage.files import read_record
 from ..storage.project import (
     DEFAULT,
     NAME,
@@ -43,10 +45,21 @@ def bindings(settings: dict[str, JSONValue], store: str) -> dict[str, JSONValue]
     return paths
 
 
+def record_source(user: UserSettings, store: Store) -> RecordSource:
+    """Only validated records are supplied to the local indexer."""
+
+    def read(path: Path) -> Record | None:
+        # Workspace reads report damaged files. The index must drop their postings.
+        record, _ = read_record(store, path)
+        return record
+
+    return RecordSource.bind(store.name, store.records, user.indexes, read)
+
+
 def sources(
     user: UserSettings, settings: dict[str, JSONValue], store: Store
 ) -> Iterator[Source]:
-    cache_root = user.data / ".indexes"
+    cache_root = user.indexes
     root = store.archive
     if root.exists() or root.is_symlink():
         yield Source.bind(store.name, "archive", root, cache_root)
@@ -133,19 +146,24 @@ class ArchiveSession:
             with self.lock:
                 self.roots.add(workspace.project.root)
         # Background index health must not change record delivery.
-        if (
-            not isinstance(ctx.params, SearchRecordsParams)
-            or not ctx.params.includes_archive
-        ):
+        if not isinstance(ctx.params, SearchRecordsParams):
             return
         if self.monitor.problem:
             workspace.problems.append(self.monitor.problem)
         if self.monitor.has_errors():
-            for source in visible_sources(self.user, workspace):
+            selected: list[Source | RecordSource] = []
+            if ctx.params.includes_records:
+                selected.extend(
+                    record_source(self.user, store)
+                    for store in workspace.stores.values()
+                )
+            if ctx.params.includes_archive:
+                selected.extend(visible_sources(self.user, workspace))
+            for source in selected:
                 if error := self.monitor.error(source):
                     workspace.problems.append(f"{source.store}/{source.alias}: {error}")
 
-    def resolve(self) -> Iterator[Source]:
+    def resolve(self) -> Iterator[Source | RecordSource]:
         settings = (
             read_settings(self.user.settings) if self.user.settings.is_file() else {}
         )
@@ -172,6 +190,7 @@ class ArchiveSession:
             try:
                 store = Store.read(path)
                 if store.name == name:
+                    yield record_source(self.user, store)
                     yield from sources(self.user, settings, store)
             except SettingsError:
                 # Requests validate the same bindings before using this source.

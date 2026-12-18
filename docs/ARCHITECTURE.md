@@ -23,6 +23,17 @@ For example, the CLI command `ratifypoint get_context`, the MCP tool `get_contex
 
 ## Searching archives
 
+Approved records and archive passages have separate local indexes and share
+one search engine. It combines keyword matches and multilingual similarity.
+Double quotes require literal phrases. A record can match by title, statement,
+topic, procedure step or a supporting field. Search checks the current record
+revision before using an indexed match. A new record can match by text while
+its embedding is still being prepared.
+
+One response fits up to 25 knowledge summaries and 10 archive excerpts in
+5,000 characters, including scopes, warnings and references. The budget applies
+only to search. Path-based delivery remains independent.
+
 The MCP server watches the [archive sources](REFERENCE.md#archive) of connected stores. A single writer per folder updates a local SQLite index. Requests select sources visible to the current project and store. The search service combines text matches with multilingual vectors, then checks each selected file against its indexed SHA-256. A changed file requires a fresh search.
 
 The model package in [packages/embeddings](../packages/embeddings/) pins the ONNX model and tokenizer by revision and SHA-256. Building it requires access to those files. The installed wheel includes both resources for offline use.

@@ -23,14 +23,14 @@ KIND_MEANINGS = {
 MEANINGS = {
     "title": "the knowledge itself in a few words, with its key value: indexes "
     "show only the title",
-    "statement": "one user-stated or confirmed point in one paragraph",
+    "statement": "one self-contained point including current terms and exceptions",
     "scopes": "the narrowest applicable file, folder/ (including descendants) "
     'or .gitignore pattern like "**/docs/". Use "." for the current project or "./" '
     'for all consumers of this store. No "!"',
     "exclusions": "paths or patterns where it does not apply",
     "areas": "reuse matching labels from context for discovery beyond paths; "
     "add a label for a distinct topic. Labels do not change applicability",
-    "additions": "examples, explanations, code; shown only by get_record",
+    "additions": "background or examples only. Put changes to behavior in statement",
     "effective_from": "applies from this date (for a fact: true from)",
     "effective_until": "applies until this date (for a fact: true until)",
     "question_id": "the id of the question this record answers; the question "
@@ -38,7 +38,7 @@ MEANINGS = {
     "related": "ids of closely related records",
     "type": "required or forbidden; for forbidden the statement names the "
     'forbidden action, and the agent sees "Forbidden: <statement>"',
-    "when": "when it applies; without it, always within its scopes",
+    "when": "trigger or condition for this rule. Omit for unconditional rules",
     "why": "the reason; ask the user, do not invent it",
     "how_to_verify": "how to check that it is followed",
     "when_to_deviate": "when it is fine not to follow it",
@@ -202,18 +202,22 @@ def form_text(kinds: list[str], language: str | None) -> str:
     """Explain how to divide knowledge, then show fields, rules and examples."""
     kinds = list(dict.fromkeys(kinds))
     guidance = (
-        "Separate independently reusable knowledge. What is true now, what "
-        "was decided, what is binding and what is still open? Use related for "
-        "connections. Save a single obligation once as a rule. Choose the narrowest "
-        "scope for future use, inspecting relevant paths if needed. Use areas "
-        "when the topic is identifiable. Do not infer missing details."
+        "Classify each point independently, even within one document or batch. "
+        "A meeting can report increased load (fact), approve a database switch "
+        "(decision), require new modules to use it (rule) and leave migration "
+        "timing open (question). Use procedure for repeatable steps. "
+        "Source-stated describes how a fact is known. A document can also "
+        "support a proposed decision or rule for user review. Never treat a "
+        "suggestion as approval or a scheduled change as already in force. "
+        "Save each obligation once. Use related for connections, the narrowest "
+        "applicable scope and areas for discovery. Do not infer missing details."
     )
     if {"profile", "procedure", "fact"}.intersection(kinds):
         guidance += (
             " Profiles hold current entity details. Keep steps with their safeguards. "
             "When workflows share steps, save them once as a named procedure and "
-            "reference it from each workflow. For history, save each outcome "
-            "as a dated fact. Omit incidental progress unless requested."
+            "reference it from each workflow. Omit incidental progress unless "
+            "requested."
         )
     blocks = [guidance]
     fields_by_kind = FORM

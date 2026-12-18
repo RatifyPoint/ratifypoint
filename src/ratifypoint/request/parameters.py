@@ -82,6 +82,10 @@ class SearchRecordsParams(StoreSelection):
     archive_offset: int = 0
 
     @property
+    def includes_records(self) -> bool:
+        return not self.kinds or any(kind != "archive" for kind in self.kinds)
+
+    @property
     def includes_archive(self) -> bool:
         return not self.kinds or "archive" in self.kinds
 
